@@ -705,6 +705,6 @@ export async function startApp({
   });
   const addr = app.server.address();
   if (addr && typeof addr === 'object') app.setPort(addr.port);
-  app.logger.info(`数二错题系统 v${APP_VERSION} 已启动：http://127.0.0.1:${app.port}`);
+  app.logger.info(`${APP_NAME} v${APP_VERSION} 已启动：http://127.0.0.1:${app.port}`);
   return app;
 }

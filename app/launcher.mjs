@@ -108,7 +108,7 @@ async function main() {
     windowsHide: true,
   });
   child.unref();
-  console.log('正在启动数二错题系统……');
+  console.log('正在启动错题系统……');
   const ready = await waitForReady(100);
   if (ready) {
     openBrowser();

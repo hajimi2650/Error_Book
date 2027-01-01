@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {
-  resolvePaths, FORMAT_VERSION, APP_ID, APP_VERSION, MAX_IMPORT_PACKAGE_BYTES,
+  resolvePaths, FORMAT_VERSION, APP_ID, APP_NAME, APP_VERSION, MAX_IMPORT_PACKAGE_BYTES,
 } from './config.mjs';
 import {
   AppError, ensureDir, nowIso, localTimeKey, removeDirSafe, pathExists, sha256Hex, newId, trimTo,
@@ -164,7 +164,7 @@ export function exportCompletePackage(root, { targetPath = null, now = new Date(
     finalPath = targetPath;
   } else {
     ensureDir(paths.exportsDir);
-    const base = `数二错题系统-完整数据包-${localTimeKey(now)}`;
+    const base = `${APP_NAME}-完整数据包-${localTimeKey(now)}`;
     let fileName = `${base}.zip`;
     let n = 1;
     while (pathExists(path.join(paths.exportsDir, fileName))) { fileName = `${base}-${n}.zip`; n += 1; }
@@ -191,7 +191,7 @@ function parseManifestAndEntries(zipEntries) {
   let manifest;
   try { manifest = JSON.parse(manifestBuf.toString('utf8')); } catch { throw new AppError('PACKAGE_INVALID', 'manifest.json 无法解析。'); }
   if (!manifest || typeof manifest !== 'object' || Array.isArray(manifest)) throw new AppError('PACKAGE_INVALID', 'manifest.json 格式不对。');
-  if (manifest.app !== APP_ID) throw new AppError('PACKAGE_INVALID', '这不是「数二错题系统」导出的完整数据包。');
+  if (manifest.app !== APP_ID) throw new AppError('PACKAGE_INVALID', `这不是「${APP_NAME}」导出的完整数据包。`);
   if (!Number.isInteger(manifest.format_version) || manifest.format_version < 1) throw new AppError('PACKAGE_INVALID', '数据包缺少有效的格式版本号。');
   if (manifest.format_version > FORMAT_VERSION) {
     throw new AppError('PACKAGE_NEWER_VERSION', `这个数据包来自更新版本的程序（格式版本 ${manifest.format_version}），当前程序只支持到格式版本 ${FORMAT_VERSION}。请使用更新版本的程序导入，当前数据没有改动。`);

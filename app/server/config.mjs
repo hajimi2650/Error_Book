@@ -6,7 +6,7 @@ export const CODE_APP_DIR = path.resolve(SERVER_DIR, '..');
 export const PROJECT_ROOT = process.env.APP_ROOT ? path.resolve(process.env.APP_ROOT) : path.resolve(CODE_APP_DIR, '..');
 
 export const APP_ID = 'shu2-wrongbook';
-export const APP_NAME = '数二错题系统';
+export const APP_NAME = '错题系统';
 export const APP_VERSION = '0.1.0';
 export const FORMAT_VERSION = 1;
 export const DEFAULT_PORT = 47821;

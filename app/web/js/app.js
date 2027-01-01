@@ -84,7 +84,7 @@ function renderSidebar() {
   sidebarEl.innerHTML = `
     <div class="sidebar-brand">
       <div class="brand-mark">${icon('today', 19)}</div>
-      <div class="brand-text"><div class="brand-title">数二错题系统</div><div class="brand-sub">考研数学二 · 本地</div></div>
+      <div class="brand-text"><div class="brand-title">错题系统</div><div class="brand-sub">多科目 · 本地</div></div>
     </div>
     <button class="upload-cta" type="button" data-href="#/upload">${icon('plus', 18)}<span>上传错题</span></button>
     <nav class="nav-group" aria-label="主要功能">
@@ -1928,7 +1928,7 @@ function settingsHtml() {
       </section>
       <section class="card settings-card">
         <div class="card-head"><div><h2 class="card-title">退出与关于</h2><p class="card-sub">退出后本机服务会停止；下次双击桌面快捷方式或 start.cmd 直接重新启动</p></div></div>
-        <div class="about-line"><span>数二错题系统 v${esc(state.boot.app.version)} · 数据格式 v${esc(String(state.boot.app.formatVersion))} · 不依赖 DSH 运行</span><button class="btn btn-danger" type="button" id="settings-exit">${icon('logout', 16)}退出程序</button></div>
+        <div class="about-line"><span>错题系统 v${esc(state.boot.app.version)} · 数据格式 v${esc(String(state.boot.app.formatVersion))} · 不依赖 DSH 运行</span><button class="btn btn-danger" type="button" id="settings-exit">${icon('logout', 16)}退出程序</button></div>
       </section>
     </div>
   </section>`;
@@ -2104,7 +2104,7 @@ function openDeleteSubjectModal(subject) {
 
 async function exitProgramFlow() {
   const ok = await openConfirm({
-    title: '退出数二错题系统？', message: '退出后本机服务会停止，当前页面会断开。', detail: '你的数据已经保存在本机。下次双击桌面快捷方式或 start.cmd 可以重新启动；如果正在上传或导入，请等它完成再退出。',
+      title: '退出错题系统？', message: '退出后本机服务会停止，当前页面会断开。', detail: '你的数据已经保存在本机。下次双击桌面快捷方式或 start.cmd 可以重新启动；如果正在上传或导入，请等它完成再退出。',
     confirmLabel: '退出程序', danger: false,
   });
   if (!ok) return;
