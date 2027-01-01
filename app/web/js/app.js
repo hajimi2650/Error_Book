@@ -1920,10 +1920,10 @@ function settingsHtml() {
   const priceInfo = state.boot.priceInfo;
   const officialNames = Object.keys(priceInfo.official || {});
   const themeChoices = ['dark', 'light'].map((theme) => {
-    const label = theme === 'dark' ? '深色（DSH 风格）' : '浅色';
+    const label = theme === 'dark' ? '深色' : '浅色';
     return `<button class="theme-choice ${state.settings.theme === theme ? 'active' : ''}" type="button" data-theme-choice="${theme}">
       <span class="theme-swatch theme-swatch-${theme}"><span class="theme-swatch-side"></span><span class="theme-swatch-main"><i></i><i></i><i></i></span></span>
-      <span class="theme-choice-text"><span>${label}</span><small>${theme === 'dark' ? '默认，参考 DSH 的中性深灰' : '白底、适合亮环境'}</small></span>
+      <span class="theme-choice-text"><span>${label}</span><small>${theme === 'dark' ? '默认，中性深灰' : '白底、适合亮环境'}</small></span>
     </button>`;
   }).join('');
   const spendText = Number(ai.spentCny || 0).toFixed(4);
@@ -1996,7 +1996,7 @@ function settingsHtml() {
       </section>
       <section class="card settings-card">
         <div class="card-head"><div><h2 class="card-title">退出与关于</h2><p class="card-sub">退出后本机服务会停止；下次双击桌面快捷方式或 start.cmd 直接重新启动</p></div></div>
-        <div class="about-line"><span>错题系统 v${esc(state.boot.app.version)} · 数据格式 v${esc(String(state.boot.app.formatVersion))} · 不依赖 DSH 运行</span><button class="btn btn-danger" type="button" id="settings-exit">${icon('logout', 16)}退出程序</button></div>
+        <div class="about-line"><span>错题系统 v${esc(state.boot.app.version)} · 数据格式 v${esc(String(state.boot.app.formatVersion))} · 本机离线运行</span><button class="btn btn-danger" type="button" id="settings-exit">${icon('logout', 16)}退出程序</button></div>
       </section>
     </div>
   </section>`;
