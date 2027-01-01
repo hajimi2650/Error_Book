@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="local-token" content="__LOCAL_TOKEN__">
+  <meta name="app-version" content="__APP_VERSION__">
+  <title>数二错题系统</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
+  <link rel="stylesheet" href="/css/app.css">
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <aside id="sidebar" class="sidebar" aria-label="主导航"></aside>
+    <main id="main" class="main" tabindex="-1">
+      <div class="boot-loading"><div class="spinner"></div><p>正在打开数二错题系统……</p></div>
+    </main>
+  </div>
+  <div id="modal-root"></div>
+  <div id="toast-root" class="toast-root" aria-live="polite" aria-atomic="false"></div>
+  <div id="busy-root" class="busy-root" hidden></div>
+  <noscript><div class="noscript">请启用浏览器的 JavaScript 后再使用本程序。</div></noscript>
+  <script type="module" src="/js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,24 @@
+# Personal data — never commit or share
+data/
+backups/
+exports/
+logs/
+secrets.json
+**/secrets.json
+
+# Local runtime / launch state (bundled at delivery, not in Git)
+runtime/
+.import-tmp/
+.launch.lock
+
+# Development preview and test artifacts
+tests/.tmp-*/
+tests/.preview-root/
+tests/shots/
+tests/.edge-*/
+tests/.seed-output.json
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.log
