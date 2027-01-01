@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { resolvePaths } from './config.mjs';
+import {
+  resolvePaths, DEFAULT_ISOLATION_DAYS, MAX_ISOLATION_DAYS, normalizeIsolationDays,
+} from './config.mjs';
 import {
   AppError, atomicWriteFileSync, ensureDir, newId, pathExists, readJsonFile, localTimeKey,
 } from './util.mjs';
@@ -43,6 +45,7 @@ export function normalizeMeta(meta) {
     name: String(meta.name || '未命名科目'),
     created_at: meta.created_at || new Date().toISOString(),
     daily_target: Number.isInteger(meta.daily_target) && meta.daily_target >= 1 && meta.daily_target <= 20 ? meta.daily_target : 5,
+    isolation_days: normalizeIsolationDays(meta.isolation_days),
     report_prompts: meta.report_prompts && typeof meta.report_prompts === 'object' ? meta.report_prompts : {},
   };
 }
@@ -70,6 +73,7 @@ export function createSubject(root, { name: rawName, treeText }) {
     id, name,
     created_at: new Date().toISOString(),
     daily_target: 5,
+    isolation_days: DEFAULT_ISOLATION_DAYS,
     report_prompts: {},
   };
   try {
@@ -96,6 +100,15 @@ export function updateSubject(root, id, patch = {}) {
     const n = Number(patch.daily_target);
     if (!Number.isInteger(n) || n < 1 || n > 20) throw new AppError('DAILY_TARGET_INVALID', '每日题量必须是 1～20 的整数。');
     meta.daily_target = n;
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'isolation_days')) {
+    const raw = patch.isolation_days;
+    const n = typeof raw === 'number' ? raw
+      : (typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN);
+    if (!Number.isInteger(n) || n < 0 || n > MAX_ISOLATION_DAYS) {
+      throw new AppError('ISOLATION_DAYS_INVALID', `隔离期必须是 0～${MAX_ISOLATION_DAYS} 的整数。`);
+    }
+    meta.isolation_days = n;
   }
   writeSubjectMeta(root, id, meta);
   return meta;

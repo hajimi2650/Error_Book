@@ -31,20 +31,21 @@ function expireStaleDraws(db, today) {
   db.prepare("UPDATE daily_draws SET status = 'expired' WHERE status = 'pending' AND draw_date < ?").run(today);
 }
 
-function eligibleRows(db, today) {
+function eligibleRows(db, today, isolationDays) {
   const rows = db.prepare(`SELECT q.*, (SELECT MAX(c.completed_date) FROM completions c WHERE c.question_id = q.id) AS last_completed_date
                            FROM questions q`).all();
-  return pickEligible(rows, today);
+  return pickEligible(rows, today, isolationDays);
 }
 
 /** Create a pending draw when none exists today. A backup is taken only if the DB is actually changed. */
 function ensureDraw(root, subjectId, today, now, { extra = false, randomU } = {}) {
   const dbPath = subjectDbPath(root, subjectId);
   const subject = getSubject(root, subjectId);
+  const isolationDays = subject.isolation_days;
   const pre = withDb(dbPath, (db) => {
     if (readPendingDraw(db, today)) return { pending: true };
     const stale = db.prepare("SELECT COUNT(*) AS c FROM daily_draws WHERE status = 'pending' AND draw_date < ?").get(today).c;
-    const eligible = eligibleRows(db, today);
+    const eligible = eligibleRows(db, today, isolationDays);
     return { pending: false, stale, eligibleCount: eligible.length };
   });
   if (pre.pending) return { created: false, reason: 'pending' };
@@ -54,7 +55,7 @@ function ensureDraw(root, subjectId, today, now, { extra = false, randomU } = {}
     expireStaleDraws(db, today);
     const pending = readPendingDraw(db, today);
     if (pending) return { created: false, reason: 'pending', draw: pending };
-    const eligible = eligibleRows(db, today);
+    const eligible = eligibleRows(db, today, isolationDays);
     if (!eligible.length) return { created: false, reason: 'no_eligible' };
     const chosen = chooseWeighted(eligible, randomU);
     const id = newId('d');
@@ -113,7 +114,7 @@ export function getTodayState(root, subjectId, { now = new Date(), randomU } = {
     let question = null;
     if (pending) {
       const row = db.prepare('SELECT * FROM questions WHERE id = ?').get(pending.question_id);
-      if (row) question = hydrateQuestion(db, subjectId, row, { today });
+      if (row) question = hydrateQuestion(db, subjectId, row, { today, isolationDays: subject.isolation_days });
     }
     return { pending, done, pendingFeedbackCount, question };
   });

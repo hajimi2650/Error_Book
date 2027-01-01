@@ -208,6 +208,20 @@ test('subject, upload, draw, feedback, edit and undo over HTTP', async () => {
     const renamed = await t.json('PATCH', `/api/subjects/${sid}`, { body: { name: 'API科目改名', daily_target: 3 } });
     assert.equal(renamed.data.subject.name, 'API科目改名');
     assert.equal(renamed.data.subject.daily_target, 3);
+    // Subject-scoped isolation period: saved, exposed to the settings page, and validated.
+    const isoSet = await t.json('PATCH', `/api/subjects/${sid}`, { body: { isolation_days: 0 } });
+    assert.equal(isoSet.status, 200);
+    assert.equal(isoSet.data.subject.isolation_days, 0);
+    const bootIso = await t.json('GET', '/api/bootstrap');
+    assert.equal(bootIso.data.subjects.find((s) => s.id === sid).isolationDays, 0);
+    for (const bad of [-1, 31, 1.5, '', null, true, 'abc']) {
+      const badIso = await t.json('PATCH', `/api/subjects/${sid}`, { body: { isolation_days: bad } });
+      assert.equal(badIso.status, 400, `isolation_days=${JSON.stringify(bad)}`);
+      assert.equal(badIso.data.code, 'ISOLATION_DAYS_INVALID');
+    }
+    const isoRestored = await t.json('PATCH', `/api/subjects/${sid}`, { body: { isolation_days: 30 } });
+    assert.equal(isoRestored.status, 200);
+    assert.equal(isoRestored.data.subject.isolation_days, 30);
     // Health check API.
     const health = await t.json('GET', '/api/health');
     assert.equal(health.status, 200);
@@ -279,6 +293,9 @@ test('API key handling, full package export/import and data isolation', async ()
     assert.equal(noteSearch.data.items.length, 1);
     assert.equal(noteSearch.data.items[0].hasNote, true);
     assert.match(noteSearch.data.items[0].noteSnippet, /独有笔记关键词/);
+    // The complete package carries the per-subject isolation setting in meta.json.
+    const isoPackage = await t.json('PATCH', `/api/subjects/${sid}`, { body: { isolation_days: 7 } });
+    assert.equal(isoPackage.status, 200);
     // Export a complete package; it must not contain secrets or the key.
     const exported = await t.json('POST', '/api/packages/export');
     assert.equal(exported.status, 200);
@@ -332,6 +349,7 @@ test('API key handling, full package export/import and data isolation', async ()
     assert.deepEqual(after.data.settings.countdown, { name: '考研初试', date: '2027-12-25' });
     assert.equal(after.data.settings.question_sort, 'recent_upload');
     assert.equal(after.data.settings.note_image_view, 'grid');
+    assert.equal(after.data.subjects.find((s) => s.id === sid).isolationDays, 7);
     const afterNote = await t.json('GET', `/api/subjects/${sid}/questions/${q.id}/note`);
     assert.equal(afterNote.status, 200);
     assert.equal(afterNote.data.note.exists, true);

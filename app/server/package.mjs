@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import {
-  resolvePaths, FORMAT_VERSION, APP_ID, APP_NAME, APP_VERSION, MAX_IMPORT_PACKAGE_BYTES,
+  resolvePaths, FORMAT_VERSION, APP_ID, APP_NAME, APP_VERSION, MAX_IMPORT_PACKAGE_BYTES, MAX_ISOLATION_DAYS,
 } from './config.mjs';
 import {
   AppError, ensureDir, nowIso, localTimeKey, removeDirSafe, pathExists, sha256Hex, newId, trimTo,
@@ -229,6 +229,9 @@ function validateManifestMeta(meta, subjectId) {
   if (typeof meta.name !== 'string' || !meta.name.trim() || meta.name.trim().length > 60) throw new AppError('PACKAGE_INVALID', '数据包中的科目名称不合法。');
   if (typeof meta.created_at !== 'string' || Number.isNaN(new Date(meta.created_at).getTime())) throw new AppError('PACKAGE_INVALID', '数据包中的科目创建时间不合法。');
   if (!Number.isInteger(meta.daily_target) || meta.daily_target < 1 || meta.daily_target > 20) throw new AppError('PACKAGE_INVALID', '数据包中的每日题量不合法。');
+  if (meta.isolation_days !== undefined && (!Number.isInteger(meta.isolation_days) || meta.isolation_days < 0 || meta.isolation_days > MAX_ISOLATION_DAYS)) {
+    throw new AppError('PACKAGE_INVALID', `数据包中的隔离期不合法（必须是 0～${MAX_ISOLATION_DAYS} 的整数）。`);
+  }
   return normalizeMeta(meta);
 }
 

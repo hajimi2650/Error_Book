@@ -175,7 +175,7 @@ function renderSidebar() {
     ${countdownCardHtml()}
     <div class="sidebar-bottom">
       ${nav('settings', 'settings', '设置')}
-      <div class="version-line">v${esc(state.boot?.app?.version || '0.3.2')} · 数据只在本机</div>
+      <div class="version-line">v${esc(state.boot?.app?.version || '0.4.0')} · 数据只在本机</div>
     </div>`;
 }
 
@@ -2232,8 +2232,10 @@ function settingsHtml() {
       <div class="card-head"><div><h2 class="card-title">当前科目</h2><p class="card-sub">「${esc(subject.name)}」的设置；只影响这个科目</p></div></div>
       <div class="setting-row"><div class="setting-row-info"><div class="setting-row-title">科目名称</div><div class="setting-row-sub">没有题目时也可以导入新的知识点树；改名不会移动文件夹，数据不受影响。</div></div>
         <div class="setting-row-action"><input class="form-input" id="settings-subject-name" type="text" maxlength="60" value="${esc(subject.name)}"><button class="btn btn-ghost btn-sm" type="button" id="settings-save-name">保存名称</button></div></div>
-      <div class="setting-row"><div class="setting-row-info"><div class="setting-row-title">每日题量</div><div class="setting-row-sub">默认 5 道；设成 1～20 都可以。新上传的题当天仍不抽，隔离规则不变。</div></div>
+      <div class="setting-row"><div class="setting-row-info"><div class="setting-row-title">每日题量</div><div class="setting-row-sub">默认 5 道；设成 1～20 都可以。新上传的题当天仍不抽。</div></div>
         <div class="setting-row-action"><input class="form-input" id="settings-daily-target" type="number" min="1" max="20" step="1" value="${subject.dailyTarget}"><button class="btn btn-ghost btn-sm" type="button" id="settings-save-target">保存题量</button></div></div>
+      <div class="setting-row"><div class="setting-row-info"><div class="setting-row-title">隔离期</div><div class="setting-row-sub">完成后隔离 N 天，第 N+1 天起可再抽。默认 3 天（周一完成，最早周五）；设为 0 则次日可再抽。可设 0～30 天，保存后立即生效。</div></div>
+        <div class="setting-row-action"><input class="form-input" id="settings-isolation-days" type="number" min="0" max="30" step="1" inputmode="numeric" value="${esc(String(subject.isolationDays ?? 3))}" aria-label="隔离期天数"><span class="input-addon">天</span><button class="btn btn-ghost btn-sm" type="button" id="settings-save-isolation">保存隔离期</button></div></div>
       <div class="setting-row"><div class="setting-row-info"><div class="setting-row-title">知识点树</div><div class="setting-row-sub">${subject.questionCount > 0 ? `已有 ${subject.questionCount} 道题：只能追加新节点，不能删除、改名、移动或重排已有节点。` : '当前没有题目，可以整体替换知识点树。'}</div></div>
         <div class="setting-row-action"><button class="btn btn-ghost btn-sm" type="button" id="settings-import-tree">${icon('upload', 14)}导入 / 追加</button><button class="btn btn-ghost btn-sm" type="button" id="settings-export-tree">${icon('download', 14)}导出 Markdown</button></div></div>
       <div class="setting-row"><div class="setting-row-info"><div class="setting-row-title">删除科目</div><div class="setting-row-sub">会输入科目名称确认；整个科目文件夹移到项目内的本地回收站 backups/deleted_subjects/，不会立即永久删除。</div></div>
@@ -2614,6 +2616,20 @@ async function renderSettings(seq) {
       await api(`/api/subjects/${encodeURIComponent(subject.id)}`, { method: 'PATCH', body: { daily_target: val } });
       await refreshBootstrap(); toast('每日题量已保存。', 'success'); await renderSettings(state.activeSeq);
     } catch (err) { errToast(err); }
+  });
+  mainEl.querySelector('#settings-save-isolation')?.addEventListener('click', async (event) => {
+    const btn = event.currentTarget;
+    const raw = document.getElementById('settings-isolation-days')?.value.trim() ?? '';
+    const val = raw === '' ? NaN : Number(raw);
+    if (!Number.isInteger(val) || val < 0 || val > 30) { toast('隔离期必须是 0～30 的整数。', 'error'); return; }
+    if (btn.disabled) return;
+    btn.disabled = true;
+    try {
+      await api(`/api/subjects/${encodeURIComponent(subject.id)}`, { method: 'PATCH', body: { isolation_days: val } });
+      await refreshBootstrap();
+      toast('隔离期已保存，新的规则立即生效。', 'success');
+      await renderSettings(state.activeSeq);
+    } catch (err) { errToast(err); btn.disabled = false; }
   });
   mainEl.querySelector('#settings-edit-countdown')?.addEventListener('click', () => openCountdownModal());
   mainEl.querySelector('#settings-import-tree')?.addEventListener('click', () => void openTreeImportModal(subject));
