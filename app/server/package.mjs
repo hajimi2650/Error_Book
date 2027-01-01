@@ -272,6 +272,8 @@ export function analyzeImportPackage(root, zipBuffer, token, { now = new Date() 
     let totalQuestions = 0;
     let totalImages = 0;
     let totalCompletions = 0;
+    let totalNotes = 0;
+    let totalNoteImages = 0;
     for (const g of subjectGroups.values()) {
       if (!g.meta || !g.tree || !g.db) throw new AppError('PACKAGE_INVALID', `科目 ${g.id} 的 meta.json、knowledge-tree.md、wrongbook.db 不完整。`);
       const metaRaw = (() => { try { return JSON.parse(byName.get(g.meta).toString('utf8')); } catch { throw new AppError('PACKAGE_INVALID', `科目 ${g.id} 的 meta.json 无法解析。`); } })();
@@ -288,15 +290,22 @@ export function analyzeImportPackage(root, zipBuffer, token, { now = new Date() 
       const dbValid = validateDatabaseFile(path.join(outDir, 'wrongbook.db'));
       if (!dbValid.ok) throw new AppError('PACKAGE_INVALID', `科目「${meta.name}」的数据库损坏：${dbValid.error}`);
       if (dbValid.schemaVersion !== DB_SCHEMA_VERSION) throw new AppError('PACKAGE_VERSION_UNSUPPORTED', `科目「${meta.name}」的数据库格式版本是 ${dbValid.schemaVersion}，当前程序需要 ${DB_SCHEMA_VERSION}。`);
-      const counts = withDb(path.join(outDir, 'wrongbook.db'), (db) => ({
-        questions: db.prepare('SELECT COUNT(*) AS c FROM questions').get().c,
-        images: db.prepare('SELECT COUNT(*) AS c FROM images').get().c,
-        completions: db.prepare('SELECT COUNT(*) AS c FROM completions').get().c,
-      }));
+      const counts = withDb(path.join(outDir, 'wrongbook.db'), (db) => {
+        const tableExists = (name) => Boolean(db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = ?").get(name));
+        return {
+          questions: db.prepare('SELECT COUNT(*) AS c FROM questions').get().c,
+          images: db.prepare('SELECT COUNT(*) AS c FROM images').get().c,
+          completions: db.prepare('SELECT COUNT(*) AS c FROM completions').get().c,
+          notes: tableExists('notes') ? db.prepare('SELECT COUNT(*) AS c FROM notes').get().c : 0,
+          noteImages: tableExists('note_images') ? db.prepare('SELECT COUNT(*) AS c FROM note_images').get().c : 0,
+        };
+      });
       previewSubjects.push({ id: g.id, name: meta.name, ...counts });
       totalQuestions += counts.questions;
       totalImages += counts.images;
       totalCompletions += counts.completions;
+      totalNotes += counts.notes;
+      totalNoteImages += counts.noteImages;
     }
     // The manifest counts/subject list must agree with the actual data; this catches tampering or a truncated package.
     if (!manifest.counts || manifest.counts.subjects !== previewSubjects.length || manifest.counts.questions !== totalQuestions || manifest.counts.images !== totalImages || manifest.counts.completions !== totalCompletions) {
@@ -320,7 +329,10 @@ export function analyzeImportPackage(root, zipBuffer, token, { now = new Date() 
       appVersion: manifest.app_version || '未知',
       formatVersion: manifest.format_version,
       exportedAt: manifest.exported_at,
-      counts: { subjects: previewSubjects.length, questions: totalQuestions, images: totalImages, completions: totalCompletions },
+      counts: {
+        subjects: previewSubjects.length, questions: totalQuestions, images: totalImages, completions: totalCompletions,
+        notes: totalNotes, noteImages: totalNoteImages,
+      },
       subjects: previewSubjects,
     };
     return { token, stagingDir: stagingRoot, preview, manifest };

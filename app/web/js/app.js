@@ -4,9 +4,16 @@ import {
   stateOptionsHtml, linkify, renderMarkdown, formatDateKey, formatMonthKey, formatDateTime,
   formatTime, formatBytes, debounce, openDropdown, closeDropdown, openLightbox,
 } from './core.js';
+import {
+  createNotePanel, createNoteComposer, buildNoteFormData, noteDraftHasContent,
+} from './notes.js';
 
 const mainEl = document.getElementById('main');
 const sidebarEl = document.getElementById('sidebar');
+let todayNotePanel = null;
+let bankNoteDrawer = null;
+let uploadNoteComposer = null;
+let lastRenderedHash = '#/today';
 
 const state = {
   boot: null,
@@ -75,6 +82,24 @@ function messageOf(err) {
   return err?.message || '操作没有成功，请稍后重试。';
 }
 
+function noteViewPref() {
+  return state.settings?.note_image_view === 'grid' ? 'grid' : 'list';
+}
+
+function bankSortPref() {
+  return state.settings?.question_sort === 'recent_upload' ? 'recent_upload' : 'recent_done';
+}
+
+async function saveUiPreference(patch) {
+  state.settings = { ...(state.settings || {}), ...patch };
+  try {
+    const res = await api('/api/settings', { method: 'PATCH', body: patch });
+    if (res?.settings) state.settings = res.settings;
+  } catch (err) {
+    errToast(err);
+  }
+}
+
 function errToast(err) {
   toast(messageOf(err), err?.code === 'COST_LIMIT' ? 'info' : 'error', 4800);
 }
@@ -88,14 +113,25 @@ function routeInfo() {
   return { name: 'today' };
 }
 
-function navigate(hash) {
+async function navigate(hash) {
+  if (!(await guardOpenNotePanelsForLeave())) return;
   if (location.hash === hash) renderRoute();
   else location.hash = hash;
 }
 
 function resetUploadDraft() {
+  if (uploadNoteComposer) {
+    try { uploadNoteComposer.destroy(); } catch { /* ignore */ }
+    uploadNoteComposer = null;
+  }
   if (state.uploadDraft?.images) {
     for (const img of state.uploadDraft.images) {
+      try { URL.revokeObjectURL(img.url); } catch { /* ignore */ }
+    }
+  }
+  const noteImages = state.uploadDraft?.note?.images || [];
+  for (const img of noteImages) {
+    if (img?.kind === 'new' && img.url) {
       try { URL.revokeObjectURL(img.url); } catch { /* ignore */ }
     }
   }
@@ -139,7 +175,7 @@ function renderSidebar() {
     ${countdownCardHtml()}
     <div class="sidebar-bottom">
       ${nav('settings', 'settings', '设置')}
-      <div class="version-line">v${esc(state.boot?.app?.version || '0.2.0')} · 数据只在本机</div>
+      <div class="version-line">v${esc(state.boot?.app?.version || '0.3.0')} · 数据只在本机</div>
     </div>`;
 }
 
@@ -161,8 +197,9 @@ async function refreshBootstrap({ silent = true } = {}) {
   }
 }
 
-function switchSubject(id) {
+async function switchSubject(id) {
   if (!state.subjects.some((s) => s.id === id)) return;
+  if (!(await guardOpenNotePanelsForLeave())) return;
   if (state.subjectId !== id) {
     state.subjectId = id;
     state.today = null;
@@ -174,7 +211,7 @@ function switchSubject(id) {
   state.boot.lastSubjectId = id;
   renderSidebar();
   api('/api/settings', { method: 'PATCH', body: { last_subject_id: id } }).catch(() => {});
-  navigate('#/today');
+  void navigate('#/today');
 }
 
 sidebarEl.addEventListener('click', (event) => {
@@ -456,17 +493,23 @@ function todayQuestionHtml(t) {
   const images = q.images || [];
   const first = images[0];
   const sourceHtml = q.source ? linkify(q.source) : '<span class="muted">未填写来源</span>';
-  return `<div class="question-area">
-      <div class="question-meta-line">
-        <div class="question-source">${sourceHtml}</div>
-        ${weightBar(q.weightTenths)}
+  return `<div class="today-question-layout">
+      <div class="question-area">
+        <div class="question-meta-line">
+          <div class="question-source">${sourceHtml}</div>
+          ${weightBar(q.weightTenths)}
+        </div>
+        <button class="image-stage" type="button" data-action="lightbox" aria-label="打开题目大图预览">
+          ${first ? `<img class="hero-image" src="${esc(first.url)}" alt="题目图片" draggable="false">` : `<div class="empty-state"><div class="empty-icon">${icon('image', 26)}</div><div class="empty-title">图片文件缺失</div><p class="empty-text">请到「更多 → 数据自检」运行健康检查。</p></div>`}
+          ${images.length > 1 ? `<span class="image-count">共 ${images.length} 张 · 点击查看</span>` : ''}
+        </button>
       </div>
-      <button class="image-stage" type="button" data-action="lightbox" aria-label="打开题目大图预览">
-        ${first ? `<img class="hero-image" src="${esc(first.url)}" alt="题目图片" draggable="false">` : `<div class="empty-state"><div class="empty-icon">${icon('image', 26)}</div><div class="empty-title">图片文件缺失</div><p class="empty-text">请到「更多 → 数据自检」运行健康检查。</p></div>`}
-        ${images.length > 1 ? `<span class="image-count">共 ${images.length} 张 · 点击查看</span>` : ''}
-      </button>
+      <aside class="today-note-side" id="today-note-side" aria-label="题目笔记" hidden></aside>
     </div>
-    <div class="today-actions"><button class="btn btn-primary btn-lg btn-done" type="button" data-action="done">做完了</button></div>`;
+    <div class="today-actions">
+      <button class="btn btn-ghost btn-lg btn-note" type="button" data-action="note" aria-expanded="false" aria-controls="today-note-side">${icon('notebook', 16)}<span>笔记</span></button>
+      <button class="btn btn-primary btn-lg btn-done" type="button" data-action="done">做完了</button>
+    </div>`;
 }
 
 function todayCompleteHtml(t) {
@@ -501,6 +544,10 @@ function todayEmptyHtml(t) {
 function paintToday() {
   const t = state.today;
   if (!t) return;
+  if (todayNotePanel) {
+    try { todayNotePanel.destroy(); } catch { /* ignore */ }
+    todayNotePanel = null;
+  }
   let body;
   if (t.current) body = todayQuestionHtml(t);
   else if (t.atTarget) body = todayCompleteHtml(t);
@@ -513,13 +560,15 @@ function bindTodayActions() {
   const t = state.today;
   if (!t) return;
   mainEl.querySelector('[data-action="done"]')?.addEventListener('click', handleDone);
+  mainEl.querySelector('[data-action="note"]')?.addEventListener('click', () => void toggleTodayNote());
   mainEl.querySelector('[data-action="extra"]')?.addEventListener('click', handleExtra);
   mainEl.querySelectorAll('[data-action="pending"]').forEach((b) => b.addEventListener('click', openReviewModal));
   mainEl.querySelector('[data-action="info"]')?.addEventListener('click', openInfoModal);
   mainEl.querySelector('[data-action="lightbox"]')?.addEventListener('click', () => {
     if (t.current?.question?.images?.length) openLightbox(t.current.question.images, 0);
   });
-  mainEl.querySelector('[data-action="show-offer"]')?.addEventListener('click', () => {
+  mainEl.querySelector('[data-action="show-offer"]')?.addEventListener('click', async () => {
+    if (!(await guardOpenNotePanelsForLeave())) return;
     state.today.uiShowOffer = true;
     paintToday();
   });
@@ -527,6 +576,80 @@ function bindTodayActions() {
     if (state.today?.reportOffer) void generateReportFlow(state.today.reportOffer.month);
   });
   mainEl.querySelector('[data-action="dismiss-offer"]')?.addEventListener('click', dismissReportOffer);
+}
+
+let todayNoteLoading = false;
+
+function setTodayNoteButton(open) {
+  const btn = mainEl.querySelector('[data-action="note"]');
+  if (!btn) return;
+  btn.classList.toggle('is-active', open);
+  btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+}
+
+function hideTodayNoteUi() {
+  todayNotePanel = null;
+  todayNoteLoading = false;
+  const side = document.getElementById('today-note-side');
+  if (side) { side.hidden = true; side.replaceChildren(); }
+  mainEl.querySelector('.today-question-layout')?.classList.remove('note-open');
+  setTodayNoteButton(false);
+}
+
+async function guardOpenNotePanelsForLeave() {
+  if (todayNotePanel) {
+    const closed = await todayNotePanel.requestClose();
+    if (!closed) return false;
+  }
+  if (bankNoteDrawer) {
+    const closed = await bankNoteDrawer.panel.requestClose();
+    if (!closed) return false;
+  }
+  return true;
+}
+
+async function openTodayNote(qid) {
+  if (todayNoteLoading || todayNotePanel || state.view !== 'today') return;
+  const side = document.getElementById('today-note-side');
+  if (!side) return;
+  const subjectId = state.subjectId;
+  todayNoteLoading = true;
+  side.hidden = false;
+  side.innerHTML = '<div class="note-loading"><span class="spinner"></span><span>正在读取笔记…</span></div>';
+  mainEl.querySelector('.today-question-layout')?.classList.add('note-open');
+  setTodayNoteButton(true);
+  try {
+    const res = await api(`/api/subjects/${encodeURIComponent(subjectId)}/questions/${encodeURIComponent(qid)}/note`);
+    todayNoteLoading = false;
+    if (state.view !== 'today' || state.subjectId !== subjectId || state.today?.current?.question?.id !== qid || !side.isConnected) return;
+    side.replaceChildren();
+    todayNotePanel = createNotePanel({
+      container: side,
+      subjectId,
+      questionId: qid,
+      initialNote: res.note,
+      view: noteViewPref(),
+      onViewChange: (view) => { void saveUiPreference({ note_image_view: view }); },
+      onClose: hideTodayNoteUi,
+    });
+  } catch (err) {
+    todayNoteLoading = false;
+    if (side.isConnected && state.today?.current?.question?.id === qid) {
+      hideTodayNoteUi();
+      errToast(err);
+    }
+  }
+}
+
+async function toggleTodayNote() {
+  if (todayNoteLoading) return;
+  if (todayNotePanel) {
+    await todayNotePanel.requestClose();
+    return;
+  }
+  const current = state.today?.current;
+  if (!current) return;
+  await openTodayNote(current.question.id);
 }
 
 async function loadTodayAndPaint(seq, { silent = false } = {}) {
@@ -577,6 +700,12 @@ async function handleDone(event) {
   const btn = event.currentTarget;
   const t = state.today;
   if (!t?.current || btn.disabled) return;
+  if (todayNotePanel) {
+    btn.disabled = true;
+    const closed = await todayNotePanel.requestClose();
+    if (!closed) { btn.disabled = false; return; }
+    btn.disabled = false;
+  }
   btn.disabled = true;
   const oldText = btn.textContent;
   btn.textContent = '正在记录……';
@@ -723,6 +852,7 @@ function openFeedbackModal({ completionId, source }) {
 }
 
 async function openReviewModal() {
+  if (!(await guardOpenNotePanelsForLeave())) return;
   if (!state.subjectId) return;
   let data;
   try {
@@ -805,6 +935,7 @@ async function openReviewModal() {
 
 async function generateReportFlow(month) {
   if (!state.subjectId) return;
+  if (!(await guardOpenNotePanelsForLeave())) return;
   try {
     let res;
     try {
@@ -833,6 +964,7 @@ async function generateReportFlow(month) {
 async function dismissReportOffer() {
   const offer = state.today?.reportOffer;
   if (!offer || !state.subjectId) return;
+  if (!(await guardOpenNotePanelsForLeave())) return;
   try {
     await api(`/api/subjects/${encodeURIComponent(state.subjectId)}/reports/prompt-dismiss`, { method: 'POST', body: { month: offer.month } });
     state.today.reportOffer = { ...offer, mode: 'subtle' };
@@ -848,6 +980,7 @@ function ensureUploadDraft(subjectId = state.subjectId) {
     state.uploadDraft = {
       subjectId, images: [], mainCategory: null, auxTags: [], weightTenths: 50, aiInitial: null,
       source: '', errorReason: '',
+      note: { open: false, html: '', images: [] },
     };
   }
   return state.uploadDraft;
@@ -930,6 +1063,10 @@ function uploadPageHtml(subject, draft, tree, sources) {
         <div class="form-field">
           <label class="form-label" for="upload-reason">错误原因 <span class="optional">可打字，也可按 Win+H 语音输入</span></label>
           <textarea class="form-textarea" id="upload-reason" maxlength="5000" placeholder="例如：完全没思路，连用哪个公式都不知道；或者：其实会做，只是求导时符号看错。">${esc(draft.errorReason || '')}</textarea>
+        </div>
+        <div class="form-field upload-note-field">
+          <div class="form-label"><span>我的笔记</span><span class="optional">可选，做题时默认隐藏</span></div>
+          <div id="upload-note-composer"></div>
         </div>
         <div class="form-field upload-weight-field">
           <div class="form-label"><span>初始权重</span><span class="optional">新题默认 5.0，可手动调</span></div>
@@ -1075,6 +1212,8 @@ async function saveUpload(seq) {
   if (!draft.mainCategory) { showError('请选择 1 个主分类。'); return; }
   if (!source) { showError('请填写题目来源，例如：张宇1000题 数二 P32 第5题。'); document.getElementById('upload-source')?.focus(); return; }
   if (!errorReason) { showError('请填写错误原因。'); document.getElementById('upload-reason')?.focus(); return; }
+  const noteDraft = uploadNoteComposer?.getDraft() || draft.note || { html: '', images: [] };
+  const noteHasContent = noteDraftHasContent(noteDraft);
   const btn = document.getElementById('upload-save');
   if (btn) { btn.disabled = true; btn.textContent = '正在保存……'; }
   try {
@@ -1084,12 +1223,41 @@ async function saveUpload(seq) {
       aiInitialWeightTenths: draft.aiInitial?.weightTenths ?? null, aiInitialReason: draft.aiInitial?.reason ?? null,
     }));
     for (const img of draft.images) form.append('images', img.file, img.file.name || 'image');
-    await withBusy('正在保存错题和图片……', () => api(`/api/subjects/${encodeURIComponent(state.subjectId)}/questions`, { method: 'POST', form }));
+    await withBusy(noteHasContent ? '正在保存错题、图片和笔记……' : '正在保存错题和图片……', async () => {
+      const created = await api(`/api/subjects/${encodeURIComponent(state.subjectId)}/questions`, { method: 'POST', form });
+      if (!noteHasContent) return created;
+      const questionId = created?.question?.id;
+      if (!questionId) throw new Error('题目保存成功，但没有收到题目编号，笔记没有保存。');
+      try {
+        await api(`/api/subjects/${encodeURIComponent(state.subjectId)}/questions/${encodeURIComponent(questionId)}/note`, {
+          method: 'PUT', form: buildNoteFormData(noteDraft),
+        });
+      } catch (noteErr) {
+        try {
+          await api(`/api/subjects/${encodeURIComponent(state.subjectId)}/questions/${encodeURIComponent(questionId)}`, {
+            method: 'DELETE', body: { confirm: true },
+          });
+        } catch {
+          const partial = new Error(`题目已经保存，但笔记没有保存：${messageOf(noteErr)}`);
+          partial.partialUpload = true;
+          throw partial;
+        }
+        throw noteErr;
+      }
+      return created;
+    });
     resetUploadDraft();
     toast('错题已保存。今天不会被抽到，明天起进入可抽池。', 'success', 4200);
     void refreshBootstrap();
     await renderUpload(state.activeSeq);
   } catch (err) {
+    if (err.partialUpload) {
+      toast(messageOf(err) + '。请到错题库里打开这道题补上笔记。', 'warn', 7000);
+      resetUploadDraft();
+      void refreshBootstrap();
+      await renderUpload(state.activeSeq);
+      return;
+    }
     showError(messageOf(err));
     if (btn) { btn.disabled = false; btn.textContent = '保存错题'; }
   }
@@ -1107,6 +1275,16 @@ function bindUploadPage(seq) {
   renderUploadPreviews();
   bindUploadCategoryControls();
   bindUploadAiRow();
+  const noteHost = document.getElementById('upload-note-composer');
+  if (noteHost) {
+    if (!draft.note) draft.note = { open: false, html: '', images: [] };
+    uploadNoteComposer = createNoteComposer({
+      container: noteHost,
+      draft: draft.note,
+      view: noteViewPref(),
+      onViewChange: (view) => { void saveUiPreference({ note_image_view: view }); },
+    });
+  }
 
   const sourceInput = document.getElementById('upload-source');
   sourceInput?.addEventListener('input', () => { draft.source = sourceInput.value; });
@@ -1127,6 +1305,10 @@ function bindUploadPage(seq) {
 }
 
 async function renderUpload(seq) {
+  if (uploadNoteComposer) {
+    try { uploadNoteComposer.destroy(); } catch { /* ignore */ }
+    uploadNoteComposer = null;
+  }
   if (!state.subjectId) { mainEl.innerHTML = noSubjectPage('upload', '先新建一个科目', '上传错题前需要一个科目和它自己的知识点树。'); bindNoSubject(mainEl); return; }
   const subject = currentSubject();
   if (!subject) return;
@@ -1169,20 +1351,42 @@ function statusPillHtml(status) {
   return `<span class="status-pill ${cls}"><span class="badge-dot"></span>${esc(status.label)}</span>`;
 }
 
-function bankCardHtml(item) {
+function highlightBankSnippet(text, keyword) {
+  const source = String(text || '');
+  const needle = String(keyword || '').trim();
+  if (!needle) return esc(source);
+  const lower = source.toLocaleLowerCase();
+  const lowerNeedle = needle.toLocaleLowerCase();
+  let out = '';
+  let from = 0;
+  while (from < source.length) {
+    const at = lower.indexOf(lowerNeedle, from);
+    if (at < 0) { out += esc(source.slice(from)); break; }
+    out += esc(source.slice(from, at)) + '<mark>' + esc(source.slice(at, at + needle.length)) + '</mark>';
+    from = at + needle.length;
+  }
+  return out || esc(source);
+}
+
+function bankCardHtml(item, keyword = '') {
   const firstImage = item.images?.[0];
   const thumb = firstImage
     ? `<img src="${esc(firstImage.url)}" alt="" loading="lazy">`
     : icon('image', 24);
   const category = item.mainCategory?.join(' / ') || '未分类';
   const progress = item.inProgress ? '<span class="in-progress-tag">今日进行中</span>' : '';
+  const noteMatch = item.noteSnippet
+    ? `<div class="question-card-note-match">${icon('notebook', 13)}<span><b>笔记：</b>${highlightBankSnippet(item.noteSnippet, keyword)}</span></div>`
+    : '';
+  const noteButton = `<button type="button" class="note-icon-btn${item.hasNote ? ' has-note' : ''}" data-note-open="${esc(item.id)}" title="笔记" aria-label="打开这道题的笔记">${icon('notebook', 16)}</button>`;
   return `<div class="question-card" role="button" tabindex="0" data-question-id="${esc(item.id)}" aria-label="查看错题详情">
     <div class="question-thumb">${thumb}</div>
     <div class="question-card-body">
       <div class="question-card-source">${linkify(item.source || '未填写来源')}</div>
       <div class="question-card-category">${icon('folder', 13)}<span>${esc(category)}</span></div>
       <div class="question-card-reason">${esc(item.errorReason || '')}</div>
-      <div class="question-card-footer">${statusPillHtml(item.status)}${progress}${weightBar(item.weightTenths)}</div>
+      ${noteMatch}
+      <div class="question-card-footer">${statusPillHtml(item.status)}${progress}${weightBar(item.weightTenths)}${noteButton}</div>
     </div>
   </div>`;
 }
@@ -1197,7 +1401,7 @@ function bankListHtml(b) {
       <div class="empty-actions">${hasFilter ? '<button class="btn btn-ghost" type="button" id="bank-clear-filter">清空搜索和筛选</button>' : '<a class="btn btn-primary" href="#/upload">' + icon('plus', 16) + '上传错题</a>'}</div>
     </div></div>`;
   }
-  return `<div class="question-grid">${b.items.map(bankCardHtml).join('')}</div>`;
+  return `<div class="question-grid">${b.items.map((item) => bankCardHtml(item, b.q)).join('')}</div>`;
 }
 
 function paintBankList(b, seq) {
@@ -1205,7 +1409,7 @@ function paintBankList(b, seq) {
   const summaryEl = document.getElementById('bank-summary');
   if (!listEl) return;
   listEl.innerHTML = bankListHtml(b);
-  if (summaryEl) summaryEl.textContent = `共 ${b.items.length} 道 · 按上传时间倒序`;
+  if (summaryEl) summaryEl.textContent = `共 ${b.items.length} 道 · ${bankSortPref() === 'recent_upload' ? '最近上传' : '最近做过'}`;
   const filterLabel = document.getElementById('bank-filter-label');
   if (filterLabel) filterLabel.textContent = b.category ? b.category.join(' / ') : '全部主分类';
   document.getElementById('bank-clear-filter')?.addEventListener('click', () => {
@@ -1217,15 +1421,22 @@ function paintBankList(b, seq) {
   });
   listEl.querySelectorAll('.question-card').forEach((card) => {
     card.addEventListener('click', (event) => {
-      if (event.target.closest('a')) return;
+      if (event.target.closest('a, [data-note-open]')) return;
       void openQuestionFromBank(card.dataset.questionId);
     });
     card.addEventListener('keydown', (event) => {
       if (event.key === 'Enter' || event.key === ' ') {
-        if (event.target.closest('a')) return;
+        if (event.target.closest('a, [data-note-open]')) return;
         event.preventDefault();
         void openQuestionFromBank(card.dataset.questionId);
       }
+    });
+  });
+  listEl.querySelectorAll('[data-note-open]').forEach((btn) => {
+    btn.addEventListener('click', (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      void openBankNote(btn.dataset.noteOpen);
     });
   });
 }
@@ -1241,6 +1452,7 @@ async function reloadBankList(seq = state.activeSeq) {
   const params = new URLSearchParams();
   if (b.q.trim()) params.set('q', b.q.trim());
   if (b.category) params.set('mainCategory', JSON.stringify(b.category));
+  params.set('sort', bankSortPref());
   try {
     const res = await api(`/api/subjects/${encodeURIComponent(state.subjectId)}/questions?${params.toString()}`);
     if (loadId !== b.loadSeq || seq !== state.activeSeq || b.subjectId !== state.subjectId) return;
@@ -1261,6 +1473,66 @@ async function openQuestionFromBank(qid) {
   void refreshBootstrap();
 }
 
+function updateBankNoteIcon(qid, exists) {
+  const b = bankState();
+  const item = b.items.find((it) => it.id === qid);
+  if (item) item.hasNote = Boolean(exists);
+  const listEl = document.getElementById('bank-list');
+  if (!listEl) return;
+  listEl.querySelectorAll('[data-note-open]').forEach((btn) => {
+    if (btn.dataset.noteOpen === qid) btn.classList.toggle('has-note', Boolean(exists));
+  });
+}
+
+function closeBankNoteDrawer(layer, trigger) {
+  if (bankNoteDrawer?.layer === layer) bankNoteDrawer = null;
+  if (layer?.isConnected) layer.remove();
+  if (trigger?.isConnected) {
+    setTimeout(() => { try { trigger.focus(); } catch { /* ignore */ } }, 0);
+  }
+}
+
+async function openBankNote(qid) {
+  if (!qid || state.view !== 'bank') return;
+  if (bankNoteDrawer) {
+    const closed = await bankNoteDrawer.panel.requestClose();
+    if (!closed) return;
+  }
+  const subjectId = state.subjectId;
+  const trigger = [...document.querySelectorAll('[data-note-open]')].find((btn) => btn.dataset.noteOpen === qid) || document.activeElement;
+  const layer = document.createElement('div');
+  layer.className = 'note-drawer-layer';
+  layer.innerHTML = `<div class="note-drawer-backdrop" data-note-drawer-backdrop></div><aside class="note-drawer" aria-label="题目笔记"><div class="note-loading"><span class="spinner"></span><span>正在读取笔记…</span></div></aside>`;
+  document.body.appendChild(layer);
+  const backdrop = layer.querySelector('[data-note-drawer-backdrop]');
+  const aside = layer.querySelector('.note-drawer');
+  backdrop.addEventListener('click', () => {
+    if (bankNoteDrawer?.layer === layer) void bankNoteDrawer.panel.requestClose();
+    else layer.remove();
+  });
+  try {
+    const res = await api(`/api/subjects/${encodeURIComponent(subjectId)}/questions/${encodeURIComponent(qid)}/note`);
+    if (!layer.isConnected || state.view !== 'bank' || state.subjectId !== subjectId) { layer.remove(); return; }
+    aside.replaceChildren();
+    const panel = createNotePanel({
+      container: aside,
+      subjectId,
+      questionId: qid,
+      initialNote: res.note,
+      view: noteViewPref(),
+      showOpenQuestion: true,
+      onViewChange: (view) => { void saveUiPreference({ note_image_view: view }); },
+      onSaved: (note) => updateBankNoteIcon(qid, note.exists),
+      onOpenQuestion: () => { void openQuestionFromBank(qid); },
+      onClose: () => closeBankNoteDrawer(layer, trigger),
+    });
+    bankNoteDrawer = { layer, panel, qid, previousFocus: trigger };
+  } catch (err) {
+    layer.remove();
+    errToast(err);
+  }
+}
+
 function openBankFilter(anchor) {
   const b = state.bank;
   if (!b) return;
@@ -1277,13 +1549,37 @@ function openBankFilter(anchor) {
   });
 }
 
+function bankSortButtonsHtml() {
+  const sort = bankSortPref();
+  return `<div class="bank-sort-toggle" role="group" aria-label="错题库排序方式">
+    <button type="button" class="bank-sort-btn${sort === 'recent_done' ? ' is-active' : ''}" data-bank-sort="recent_done">最近做过</button>
+    <button type="button" class="bank-sort-btn${sort === 'recent_upload' ? ' is-active' : ''}" data-bank-sort="recent_upload">最近上传</button>
+  </div>`;
+}
+
+function bankSubtitleText(sort = bankSortPref()) {
+  return `按${sort === 'recent_upload' ? '最近上传' : '最近做过'}排序 · 搜索来源、错因或笔记 · 点开可编辑、看权重历史`;
+}
+
+async function setBankSort(sort) {
+  const next = sort === 'recent_upload' ? 'recent_upload' : 'recent_done';
+  if (next === bankSortPref()) return;
+  state.settings = { ...(state.settings || {}), question_sort: next };
+  document.querySelectorAll('[data-bank-sort]').forEach((btn) => btn.classList.toggle('is-active', btn.dataset.bankSort === next));
+  const subtitle = document.getElementById('bank-subtitle');
+  if (subtitle) subtitle.textContent = bankSubtitleText(next);
+  void saveUiPreference({ question_sort: next });
+  await reloadBankList(state.activeSeq);
+}
+
 async function renderBank(seq) {
-  if (!state.subjectId) { mainEl.innerHTML = noSubjectPage('book', '还没有科目', '先新建一个科目，再上传错题；错题库会按上传时间倒序列出每一道题。'); bindNewSubjectButtons(); return; }
+  if (!state.subjectId) { mainEl.innerHTML = noSubjectPage('book', '还没有科目', '先新建一个科目，再上传错题；错题库会按最近做过的题排在最前面。'); bindNewSubjectButtons(); return; }
   const b = bankState();
-  mainEl.innerHTML = `<section class="page"><header class="page-header"><div class="page-header-main"><h1 class="page-title">错题库</h1><p class="page-subtitle">按上传时间倒序 · 搜索来源或错因 · 点开可编辑、看权重历史</p></div></header>
+  mainEl.innerHTML = `<section class="page"><header class="page-header"><div class="page-header-main"><h1 class="page-title">错题库</h1><p class="page-subtitle" id="bank-subtitle">${esc(bankSubtitleText())}</p></div></header>
     <div class="bank-toolbar">
-      <div class="search-box">${icon('search', 17)}<input id="bank-search" type="search" placeholder="搜来源、错因……" autocomplete="off" value="${esc(b.q)}"></div>
+      <div class="search-box">${icon('search', 17)}<input id="bank-search" type="search" placeholder="搜来源、错因、笔记……" autocomplete="off" value="${esc(b.q)}"></div>
       <button class="filter-button" type="button" id="bank-filter" title="按主分类筛选；选择父分类会包含其下所有子分类">${icon('folder', 16)}<span class="filter-label" id="bank-filter-label">全部主分类</span>${icon('chevronDown', 15)}</button>
+      ${bankSortButtonsHtml()}
       <span class="bank-summary" id="bank-summary"></span>
     </div>
     <div id="bank-list"></div>
@@ -1306,6 +1602,7 @@ async function renderBank(seq) {
   const debounced = debounce(() => void reloadBankList(seq), 260);
   searchEl?.addEventListener('input', () => { b.q = searchEl.value; debounced(); });
   document.getElementById('bank-filter')?.addEventListener('click', (e) => openBankFilter(e.currentTarget));
+  document.querySelectorAll('[data-bank-sort]').forEach((btn) => btn.addEventListener('click', () => void setBankSort(btn.dataset.bankSort)));
   // A category from a replaced tree may no longer exist; clear it if so.
   if (b.category && !b.nodes.some((n) => pathKeyOf(n.path) === pathKeyOf(b.category))) b.category = null;
   await reloadBankList(seq);
@@ -1608,7 +1905,7 @@ async function openQuestionDetail(qid) {
 
 /* ---------- more / data & safety ---------- */
 function exportResultHtml(info) {
-  return `<div class="inline-success"><strong>完整数据包已生成</strong>：${esc(info.relativePath || info.fileName)}（${formatBytes(info.size)}）<div style="margin-top:7px"><button class="btn btn-ghost btn-sm" type="button" data-download-export="${esc(info.fileName)}">${icon('download', 14)}下载到别处</button></div></div>`;
+  return `<div class="inline-success"><strong>完整数据包已生成（包含个人笔记）</strong>：${esc(info.relativePath || info.fileName)}（${formatBytes(info.size)}）<div style="margin-top:7px"><button class="btn btn-ghost btn-sm" type="button" data-download-export="${esc(info.fileName)}">${icon('download', 14)}下载到别处</button></div></div>`;
 }
 
 function bindDownloadButtons(root = mainEl) {
@@ -1624,9 +1921,9 @@ async function downloadExport(fileName) {
 
 async function exportPackageFlow() {
   try {
-    const info = await withBusy('正在打包完整数据包（不含 API 密钥）……', () => api('/api/packages/export', { method: 'POST' }));
+    const info = await withBusy('正在打包完整数据包（包含个人笔记，不含 API 密钥）……', () => api('/api/packages/export', { method: 'POST' }));
     state.more.lastExport = info;
-    toast('完整数据包已生成并保存在 exports 文件夹里。', 'success', 4200);
+    toast('完整数据包已生成并保存在 exports 文件夹里；其中包含你的个人笔记（文字和图片）。', 'success', 4800);
     const resultEl = document.getElementById('export-result');
     if (resultEl) { resultEl.innerHTML = exportResultHtml(info); bindDownloadButtons(resultEl); }
   } catch (err) { errToast(err); }
@@ -1650,7 +1947,7 @@ async function analyzeImportFile(file) {
 }
 
 function openImportPreview(token, preview) {
-  const subjectRows = (preview.subjects || []).map((s) => `<div class="backup-row"><div class="backup-info"><div class="backup-title">${esc(s.name)}</div><div class="backup-meta">${s.questions} 道题 · ${s.images} 张图片 · ${s.completions} 条完成记录</div></div></div>`).join('');
+  const subjectRows = (preview.subjects || []).map((s) => `<div class="backup-row"><div class="backup-info"><div class="backup-title">${esc(s.name)}</div><div class="backup-meta">${s.questions} 道题 · ${s.notes ?? 0} 条笔记 · ${s.images} 张题目图片 · ${s.noteImages ?? 0} 张笔记图片 · ${s.completions} 条完成记录</div></div></div>`).join('');
   let committed = false;
   const modal = openModal({
     title: '导入完整数据包（整包替换）',
@@ -1661,12 +1958,12 @@ function openImportPreview(token, preview) {
     },
     body: `<div class="confirm-body"><div class="confirm-icon warn">${icon('alertTriangle', 23)}</div><div>
         <p class="confirm-message">导入会用数据包替换当前全部数据，不做合并。</p>
-        <p class="confirm-detail">当前所有科目、题目、图片、权重、反馈和报告都会被替换；导入前会自动把当前全部数据另存为安全快照，当前 API 密钥不会被这个包覆盖。</p>
+        <p class="confirm-detail">当前所有科目、题目、笔记、图片、权重、反馈和报告都会被替换；导入前会自动把当前全部数据另存为安全快照，当前 API 密钥不会被这个包覆盖。</p>
       </div></div>
       <div class="divider"></div>
       <div class="inline-note">
         数据包导出于 ${formatDateTime(preview.exportedAt)} · 程序版本 ${esc(preview.appVersion || '未知')} · 格式版本 ${esc(String(preview.formatVersion ?? '未知'))}<br>
-        共 ${preview.counts?.subjects ?? 0} 个科目、${preview.counts?.questions ?? 0} 道题、${preview.counts?.images ?? 0} 张图片、${preview.counts?.completions ?? 0} 条完成记录。
+        共 ${preview.counts?.subjects ?? 0} 个科目、${preview.counts?.questions ?? 0} 道题、${preview.counts?.notes ?? 0} 条笔记、${preview.counts?.images ?? 0} 张题目图片、${preview.counts?.noteImages ?? 0} 张笔记图片、${preview.counts?.completions ?? 0} 条完成记录。
       </div>
       ${subjectRows ? `<div class="backup-list" style="max-height:190px">${subjectRows}</div>` : '<p class="hint" style="margin-top:10px">这个数据包是空白的（0 个科目）；导入后当前数据会被替换为空数据。</p>'}
       <label class="form-check" style="display:flex;gap:8px;align-items:flex-start;margin-top:14px;color:var(--text-2);font-size:12.5px;line-height:1.6">
@@ -1826,14 +2123,14 @@ async function renderMore(seq) {
         ${reportsHtml}
       </section>
       <section class="card more-section more-data-card">
-        <div class="card-head"><div><h2 class="card-title">完整数据包</h2><p class="card-sub">导出不包含 API 密钥、日志、运行环境</p></div></div>
+        <div class="card-head"><div><h2 class="card-title">完整数据包</h2><p class="card-sub">包含个人笔记（文字和图片）；不含 API 密钥、日志、运行环境</p></div></div>
         <div class="data-actions">
           <button class="btn btn-primary" type="button" id="export-package">${icon('download', 16)}导出完整数据包</button>
           <button class="btn btn-ghost" type="button" id="import-package">${icon('box', 16)}导入完整数据包</button>
           <input type="file" id="import-file" accept=".zip,application/zip" hidden>
         </div>
         <div id="export-result" style="margin-top:11px">${m.lastExport ? exportResultHtml(m.lastExport) : ''}</div>
-        <p class="hint">导出包用于备份、换电脑或迁移。导入是整包替换、不做合并；会先校验并预览，再自动另存当前数据的安全快照。当前 API 密钥不会被导入包覆盖。</p>
+        <p class="hint">导出包用于备份、换电脑或迁移，里面会带上你的全部笔记和笔记图片，请妥善保管。导入是整包替换、不做合并；会先校验并预览，再自动另存当前数据的安全快照。当前 API 密钥不会被导入包覆盖。</p>
       </section>
       <section class="card more-section more-data-card">
         <div class="card-head"><div><h2 class="card-title">图片回收站</h2><p class="card-sub">手动清空才会永久删除</p></div></div>
@@ -2797,8 +3094,19 @@ function scheduleMidnightRefresh() {
   setTimeout(() => {
     scheduleMidnightRefresh();
     void refreshBootstrap();
-    if (state.view === 'today') void refreshToday();
+    if (state.view === 'today' && !todayNotePanel?.isDirty()) void refreshToday();
   }, delay);
+}
+
+async function handleRouteHashChange() {
+  if (!(await guardOpenNotePanelsForLeave())) {
+    if (location.hash !== lastRenderedHash) {
+      try { history.replaceState(null, '', lastRenderedHash || '#/today'); } catch { /* ignore */ }
+    }
+    return;
+  }
+  lastRenderedHash = location.hash || '#/today';
+  renderRoute();
 }
 
 async function init() {
@@ -2812,7 +3120,14 @@ async function init() {
     applyTheme(data.settings.theme);
     ensureSubjectSelection();
     renderSidebar();
-    window.addEventListener('hashchange', renderRoute);
+    lastRenderedHash = location.hash || '#/today';
+    window.addEventListener('hashchange', () => { void handleRouteHashChange(); });
+    window.addEventListener('beforeunload', (event) => {
+      if (todayNotePanel?.isDirty() || bankNoteDrawer?.panel?.isDirty()) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    });
     renderRoute();
     scheduleMidnightRefresh();
   } catch (err) {

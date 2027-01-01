@@ -308,6 +308,10 @@ test('API key handling, full package export/import and data isolation', async ()
     assert.equal(analyzed.status, 200);
     assert.equal(analyzed.data.preview.counts.subjects, 1);
     assert.equal(analyzed.data.preview.counts.questions, 1);
+    assert.equal(analyzed.data.preview.counts.notes, 1);
+    assert.equal(analyzed.data.preview.counts.noteImages, 1);
+    assert.equal(analyzed.data.preview.subjects[0].notes, 1);
+    assert.equal(analyzed.data.preview.subjects[0].noteImages, 1);
     const importToken = analyzed.data.token;
     // Commit requires an explicit confirm; omitting it leaves data and token untouched.
     const noConfirm = await t.json('POST', '/api/packages/import/commit', { body: { token: importToken } });
