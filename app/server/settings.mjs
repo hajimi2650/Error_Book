@@ -71,6 +71,8 @@ export function normalizeSettings(raw) {
   if (Number.isInteger(src.backup_keep) && src.backup_keep >= 5 && src.backup_keep <= 200) out.backup_keep = src.backup_keep;
   if (typeof src.weight_hint_seen === 'boolean') out.weight_hint_seen = src.weight_hint_seen;
   out.countdown = normalizeCountdown(src.countdown);
+  if (src.question_sort === 'recent_done' || src.question_sort === 'recent_upload') out.question_sort = src.question_sort;
+  if (src.note_image_view === 'list' || src.note_image_view === 'grid') out.note_image_view = src.note_image_view;
   const ai = isPlainObject(src.ai) ? src.ai : {};
   try {
     if (ai.base_url) out.ai.base_url = validateBaseUrl(ai.base_url);
@@ -149,6 +151,18 @@ export function updateSettings(root, patch) {
       if (!isValidDateKey(date)) throw new AppError('SETTINGS_INVALID', '倒数日日期格式不对，请选择有效日期。');
       next.countdown = { name, date };
     }
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'question_sort')) {
+    if (patch.question_sort !== 'recent_done' && patch.question_sort !== 'recent_upload') {
+      throw new AppError('SETTINGS_INVALID', '错题库排序方式只能是最近做过或最近上传。');
+    }
+    next.question_sort = patch.question_sort;
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'note_image_view')) {
+    if (patch.note_image_view !== 'list' && patch.note_image_view !== 'grid') {
+      throw new AppError('SETTINGS_INVALID', '笔记图片显示方式只能是列表或网格。');
+    }
+    next.note_image_view = patch.note_image_view;
   }
   if (Object.prototype.hasOwnProperty.call(patch, 'ai')) {
     if (!isPlainObject(patch.ai)) throw new AppError('SETTINGS_INVALID', 'AI 设置格式不对。');
@@ -310,6 +324,8 @@ export function settingsForClient(root) {
     backup_keep: settings.backup_keep,
     weight_hint_seen: settings.weight_hint_seen,
     countdown: settings.countdown,
+    question_sort: settings.question_sort,
+    note_image_view: settings.note_image_view,
     ai: {
       ...settings.ai,
       ...getApiKeyInfo(root),

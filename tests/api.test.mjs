@@ -226,6 +226,7 @@ test('API key handling, full package export/import and data isolation', async ()
     form.append('images', new Blob([PNG], { type: 'image/png' }), 'q.png');
     const up = await t.json('POST', `/api/subjects/${sid}/questions`, { form });
     assert.equal(up.status, 200);
+    const q = up.data.question;
     // Save a dummy key; the response exposes only a masked hint.
     const saved = await t.json('POST', '/api/settings/api-key', { body: { apiKey: dummy } });
     assert.equal(saved.status, 200);
@@ -259,6 +260,25 @@ test('API key handling, full package export/import and data isolation', async ()
     const goodCountdown = await t.json('PATCH', '/api/settings', { body: { countdown: { name: '  考研初试  ', date: '2027-12-25' } } });
     assert.equal(goodCountdown.status, 200);
     assert.deepEqual(goodCountdown.data.settings.countdown, { name: '考研初试', date: '2027-12-25' });
+    const viewPrefs = await t.json('PATCH', '/api/settings', { body: { question_sort: 'recent_upload', note_image_view: 'grid' } });
+    assert.equal(viewPrefs.status, 200);
+    assert.equal(viewPrefs.data.settings.question_sort, 'recent_upload');
+    assert.equal(viewPrefs.data.settings.note_image_view, 'grid');
+    // A question note is local, searchable, and travels inside the complete data package.
+    const noteForm = new FormData();
+    noteForm.append('html', '<b>独有笔记关键词</b><br><u>笔记第二行</u>');
+    noteForm.append('imageOrder', JSON.stringify(['new:0']));
+    noteForm.append('images', new Blob([PNG], { type: 'image/png' }), 'note.png');
+    const savedNote = await t.json('PUT', `/api/subjects/${sid}/questions/${q.id}/note`, { form: noteForm });
+    assert.equal(savedNote.status, 200);
+    assert.equal(savedNote.data.note.exists, true);
+    assert.equal(savedNote.data.note.html, '<b>独有笔记关键词</b><br><u>笔记第二行</u>');
+    assert.equal(savedNote.data.note.images.length, 1);
+    const noteSearch = await t.json('GET', `/api/subjects/${sid}/questions?q=${encodeURIComponent('独有笔记关键词')}`);
+    assert.equal(noteSearch.status, 200);
+    assert.equal(noteSearch.data.items.length, 1);
+    assert.equal(noteSearch.data.items[0].hasNote, true);
+    assert.match(noteSearch.data.items[0].noteSnippet, /独有笔记关键词/);
     // Export a complete package; it must not contain secrets or the key.
     const exported = await t.json('POST', '/api/packages/export');
     assert.equal(exported.status, 200);
@@ -271,6 +291,7 @@ test('API key handling, full package export/import and data isolation', async ()
     assert.ok(names.includes('data/settings.json'));
     assert.ok(names.some((n) => n.startsWith('data/subjects/') && n.endsWith('/wrongbook.db')));
     assert.ok(names.some((n) => n.includes('/images/') && n.endsWith('.png')));
+    assert.ok(names.filter((n) => n.includes('/images/') && n.endsWith('.png')).length >= 2, 'complete package includes note images too');
     assert.ok(!names.some((n) => /secret|api[_-]?key/i.test(n)));
     assert.ok(!entries.some((e) => e.data.includes(Buffer.from(dummy))));
     // Add a second subject after export; import should replace it with the package snapshot.
@@ -305,6 +326,13 @@ test('API key handling, full package export/import and data isolation', async ()
     assert.equal(after.data.settings.theme, 'light');
     assert.equal(after.data.settings.ai.configured, true);
     assert.deepEqual(after.data.settings.countdown, { name: '考研初试', date: '2027-12-25' });
+    assert.equal(after.data.settings.question_sort, 'recent_upload');
+    assert.equal(after.data.settings.note_image_view, 'grid');
+    const afterNote = await t.json('GET', `/api/subjects/${sid}/questions/${q.id}/note`);
+    assert.equal(afterNote.status, 200);
+    assert.equal(afterNote.data.note.exists, true);
+    assert.equal(afterNote.data.note.html, '<b>独有笔记关键词</b><br><u>笔记第二行</u>');
+    assert.equal(afterNote.data.note.images.length, 1);
     const clearedCountdown = await t.json('PATCH', '/api/settings', { body: { countdown: null } });
     assert.equal(clearedCountdown.status, 200);
     assert.equal(clearedCountdown.data.settings.countdown, null);

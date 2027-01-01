@@ -12,6 +12,9 @@ export const FORMAT_VERSION = 1;
 export const DEFAULT_PORT = 47821;
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 export const MAX_IMAGES_PER_QUESTION = 9;
+export const MAX_NOTE_IMAGES = 9;
+export const MAX_NOTE_HTML_LENGTH = 500000;
+export const MAX_NOTE_TEXT_LENGTH = 100000;
 export const MAX_SOURCE_LENGTH = 500;
 export const MAX_ERROR_REASON_LENGTH = 5000;
 export const MAX_FEEDBACK_NOTE_LENGTH = 1000;
@@ -40,6 +43,8 @@ export const DEFAULT_SETTINGS = {
   backup_keep: 30,
   weight_hint_seen: false,
   countdown: null,
+  question_sort: 'recent_done',
+  note_image_view: 'list',
   ai: {
     base_url: 'https://api.deepseek.com',
     model: 'deepseek-flash',
@@ -58,6 +63,8 @@ export const BACKUP_KIND_LABELS = {
   delete_question: '删除错题前',
   add_images: '添加图片',
   delete_image: '删除图片',
+  save_note: '保存笔记',
+  clear_note: '清空笔记',
   undo_weight: '撤回权重修改',
   manual_weight: '手动修改权重',
   import_tree: '导入知识点树',

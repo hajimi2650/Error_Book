@@ -139,6 +139,21 @@ CREATE TABLE IF NOT EXISTS recycle_images (
   deleted_at TEXT NOT NULL,
   reason TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS notes (
+  question_id TEXT PRIMARY KEY REFERENCES questions(id) ON DELETE CASCADE,
+  content_html TEXT NOT NULL DEFAULT '',
+  content_text TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS note_images (
+  id TEXT PRIMARY KEY,
+  question_id TEXT NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
+  file_name TEXT NOT NULL UNIQUE,
+  sort_order INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_note_images_question ON note_images(question_id, sort_order);
 `;
 
 export function openDb(dbPath) {
@@ -159,6 +174,30 @@ export function initSubjectDb(dbPath) {
   } finally {
     db.close();
   }
+}
+
+/** Add the optional per-question note tables to an existing subject database in place. */
+export function ensureSubjectNoteSchema(dbPath) {
+  if (!pathExists(dbPath)) return;
+  withDb(dbPath, (db) => {
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS notes (
+        question_id TEXT PRIMARY KEY REFERENCES questions(id) ON DELETE CASCADE,
+        content_html TEXT NOT NULL DEFAULT '',
+        content_text TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS note_images (
+        id TEXT PRIMARY KEY,
+        question_id TEXT NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
+        file_name TEXT NOT NULL UNIQUE,
+        sort_order INTEGER NOT NULL,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS idx_note_images_question ON note_images(question_id, sort_order);
+    `);
+  });
 }
 
 export function getSchemaVersion(db) {

@@ -25,6 +25,7 @@ import {
   getQuestionDetail, listQuestions, listSources, createQuestion, updateQuestion, deleteQuestion,
   addQuestionImages, deleteQuestionImage, undoWeight, resolveImageFile, getRecycleInfo, clearRecycle,
 } from './questions.mjs';
+import { getNote, saveNote, clearNote } from './notes.mjs';
 import { getReportOffer, dismissReportPrompt, generateReport, retryReportAi, listReports, getReport } from './reports.mjs';
 import { suggestWeight, testConnection, officialPrices } from './ai.mjs';
 import { listBackups, restoreBackup } from './backups.mjs';
@@ -409,6 +410,7 @@ export function createApp({
     return listQuestions(root, params.subjectId, {
       q: url.searchParams.get('q') || '',
       mainCategory: url.searchParams.get('mainCategory') || '',
+      sort: url.searchParams.get('sort') || 'recent_done',
       now: new Date(),
     });
   });
@@ -459,6 +461,32 @@ export function createApp({
 
   route('POST', /^\/api\/subjects\/(?<subjectId>[^/]+)\/questions\/(?<questionId>[^/]+)\/undo-weight$/, async ({ params }) => {
     return { question: undoWeight(root, params.subjectId, params.questionId) };
+  });
+
+  // ---- per-question notes ----
+  route('GET', /^\/api\/subjects\/(?<subjectId>[^/]+)\/questions\/(?<questionId>[^/]+)\/note$/, async ({ params }) => {
+    return { note: getNote(root, params.subjectId, params.questionId) };
+  });
+
+  route('PUT', /^\/api\/subjects\/(?<subjectId>[^/]+)\/questions\/(?<questionId>[^/]+)\/note$/, async ({ req, params }) => {
+    const { form, images } = await readUploadImages(req);
+    let imageOrder;
+    if (form.has('imageOrder')) {
+      try { imageOrder = JSON.parse(String(form.get('imageOrder') || '[]')); } catch { throw new AppError('NOTE_ORDER_INVALID', '笔记图片顺序格式不对。'); }
+      if (!Array.isArray(imageOrder)) throw new AppError('NOTE_ORDER_INVALID', '笔记图片顺序格式不对。');
+    }
+    const note = saveNote(root, params.subjectId, params.questionId, {
+      html: String(form.get('html') ?? ''),
+      imageOrder,
+      newImages: images,
+      now: new Date(),
+    });
+    return { note };
+  });
+
+  route('DELETE', /^\/api\/subjects\/(?<subjectId>[^/]+)\/questions\/(?<questionId>[^/]+)\/note$/, async ({ req, params }) => {
+    const body = await readJsonBody(req);
+    return clearNote(root, params.subjectId, params.questionId, { confirm: body.confirm === true, now: new Date() });
   });
 
   // ---- reports ----

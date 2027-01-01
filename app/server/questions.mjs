@@ -8,12 +8,13 @@ import {
   AppError, localDateKey, nowIso, newId, trimTo, formatWeight, ensureDir,
 } from './util.mjs';
 import {
-  subjectDbPath, subjectImagesDir, subjectRecycleImagesDir, withDb, tx, queryOne, readSubjectMeta,
+  subjectDbPath, subjectImagesDir, subjectRecycleImagesDir, withDb, tx, queryOne, readSubjectMeta, ensureSubjectNoteSchema,
 } from './db.mjs';
 import { getTree, getSubject } from './subjects.mjs';
 import { availabilityFor } from './drawing.mjs';
 import { validateManualTenths } from './weights.mjs';
 import * as backupModule from './backups.mjs';
+import { noteSnippet } from './notes.mjs';
 
 function escapeLike(text) {
   return String(text).replace(/[\\%_]/g, '\\$&');
@@ -188,16 +189,18 @@ export function getQuestionDetail(root, subjectId, qid, { now = new Date() } = {
   });
 }
 
-export function listQuestions(root, subjectId, { q = '', mainCategory = '', now = new Date() } = {}) {
+export function listQuestions(root, subjectId, { q = '', mainCategory = '', sort = 'recent_done', now = new Date() } = {}) {
   getSubject(root, subjectId);
   const today = localDateKey(now);
+  const dbPath = subjectDbPath(root, subjectId);
+  ensureSubjectNoteSchema(dbPath);
   const where = [];
   const params = [];
   const keyword = String(q ?? '').trim();
   if (keyword) {
     const like = `%${escapeLike(keyword)}%`;
-    where.push("(source LIKE ? ESCAPE '\\' OR error_reason LIKE ? ESCAPE '\\')");
-    params.push(like, like);
+    where.push("(questions.source LIKE ? ESCAPE '\\' OR questions.error_reason LIKE ? ESCAPE '\\' OR EXISTS (SELECT 1 FROM notes n WHERE n.question_id = questions.id AND n.content_text LIKE ? ESCAPE '\\'))");
+    params.push(like, like, like);
   }
   let categoryFilter = null;
   let categoryPrefix = null;
@@ -218,13 +221,26 @@ export function listQuestions(root, subjectId, { q = '', mainCategory = '', now 
     where.push('(main_category = ? OR substr(main_category, 1, length(?)) = ?)');
     params.push(categoryFilter, categoryPrefix, categoryPrefix);
   }
-  const dbPath = subjectDbPath(root, subjectId);
   return withDb(dbPath, (db) => {
-    const sql = `SELECT * FROM questions ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created_at DESC, rowid DESC`;
+    const sortKey = sort === 'recent_upload' ? 'recent_upload' : 'recent_done';
+    const orderBy = sortKey === 'recent_upload'
+      ? 'questions.created_at DESC, questions.rowid DESC'
+      : '(c.last_completed_at IS NULL) ASC, c.last_completed_at DESC, questions.created_at DESC, questions.rowid DESC';
+    const sql = `SELECT questions.* FROM questions
+      LEFT JOIN (SELECT question_id, MAX(completed_at) AS last_completed_at FROM completions GROUP BY question_id) c
+        ON c.question_id = questions.id
+      ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+      ORDER BY ${orderBy}`;
     const rows = db.prepare(sql).all(...params);
     const pendingSet = new Set(db.prepare("SELECT question_id FROM daily_draws WHERE draw_date = ? AND status = 'pending'").all(today).map((r) => r.question_id));
-    const items = rows.map((row) => hydrateQuestion(db, subjectId, row, { today, pendingSet }));
-    return { items, total: items.length, today };
+    const noteTexts = new Map(db.prepare('SELECT question_id, content_text FROM notes').all().map((n) => [n.question_id, n.content_text || '']));
+    const items = rows.map((row) => {
+      const item = hydrateQuestion(db, subjectId, row, { today, pendingSet });
+      item.hasNote = noteTexts.has(row.id);
+      item.noteSnippet = keyword && noteTexts.has(row.id) ? noteSnippet(noteTexts.get(row.id), keyword) : null;
+      return item;
+    });
+    return { items, total: items.length, today, sort: sortKey };
   });
 }
 
@@ -355,10 +371,14 @@ export function deleteQuestion(root, subjectId, qid, { confirm = false } = {}) {
   getSubject(root, subjectId);
   if (confirm !== true) throw new AppError('DELETE_CONFIRM_REQUIRED', '删除错题需要二次确认。');
   const dbPath = subjectDbPath(root, subjectId);
+  ensureSubjectNoteSchema(dbPath);
   const info = withDb(dbPath, (db) => {
     const row = db.prepare('SELECT * FROM questions WHERE id = ?').get(qid);
     if (!row) throw new AppError('QUESTION_NOT_FOUND', '找不到这道错题。', 404);
-    return { images: db.prepare('SELECT * FROM images WHERE question_id = ? ORDER BY sort_order').all(qid) };
+    return {
+      images: db.prepare('SELECT * FROM images WHERE question_id = ? ORDER BY sort_order').all(qid),
+      noteImages: db.prepare('SELECT * FROM note_images WHERE question_id = ? ORDER BY sort_order').all(qid),
+    };
   });
   const { makeBackup } = backupModule;
   makeBackup(root, subjectId, 'delete_question');
@@ -367,7 +387,8 @@ export function deleteQuestion(root, subjectId, qid, { confirm = false } = {}) {
   ensureDir(recycleDir);
   const moved = [];
   try {
-    for (const img of info.images) {
+    const allImages = [...info.images, ...info.noteImages];
+    for (const img of allImages) {
       const from = path.join(liveDir, img.file_name);
       const to = path.join(recycleDir, img.file_name);
       if (fs.existsSync(from)) {
@@ -378,7 +399,7 @@ export function deleteQuestion(root, subjectId, qid, { confirm = false } = {}) {
     withDb(dbPath, (db) => {
       tx(db, () => {
         const ins = db.prepare('INSERT OR REPLACE INTO recycle_images(file_name, original_question_id, deleted_at, reason) VALUES (?, ?, ?, ?)');
-        for (const img of info.images) ins.run(img.file_name, qid, nowIso(), '删除错题');
+        for (const img of allImages) ins.run(img.file_name, qid, nowIso(), '删除错题');
         db.prepare('DELETE FROM questions WHERE id = ?').run(qid);
       });
     });
