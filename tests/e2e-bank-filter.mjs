@@ -5,7 +5,9 @@ import { launchEdge } from './cdp.mjs';
 // Element.click()) because stale document mousedown listeners used to close the
 // newly opened menu before its second option could receive a real click.
 const baseUrl = process.env.TEST_URL || 'http://127.0.0.1:47823/';
-const browser = await launchEdge({ url: baseUrl, profileDir: path.resolve('tests/.edge-filter-realclick'), port: 9342 });
+const startUrl = new URL(baseUrl);
+if (!startUrl.hash) startUrl.hash = '#/bank';
+const browser = await launchEdge({ url: startUrl.toString(), profileDir: path.resolve('tests/.edge-filter-realclick'), port: 9342 });
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function centerOf(expression, label) {

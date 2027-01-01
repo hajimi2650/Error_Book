@@ -43,6 +43,25 @@ function normalizePrices(raw, fallback = DEFAULT_SETTINGS.ai.prices) {
   return out;
 }
 
+const MAX_COUNTDOWN_NAME = 30;
+
+function isValidDateKey(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const [y, m, d] = value.split('-').map(Number);
+  if (y < 1000 || y > 9999) return false;
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
+}
+
+function normalizeCountdown(raw) {
+  if (!isPlainObject(raw)) return null;
+  const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+  const date = typeof raw.date === 'string' ? raw.date.trim() : '';
+  if (!name || name.length > MAX_COUNTDOWN_NAME || /[\u0000-\u001f\u007f]/.test(name)) return null;
+  if (!isValidDateKey(date)) return null;
+  return { name, date };
+}
+
 export function normalizeSettings(raw) {
   const base = cloneDefaults();
   const src = isPlainObject(raw) ? raw : {};
@@ -51,6 +70,7 @@ export function normalizeSettings(raw) {
   if (typeof src.last_subject_id === 'string' || src.last_subject_id === null) out.last_subject_id = src.last_subject_id;
   if (Number.isInteger(src.backup_keep) && src.backup_keep >= 5 && src.backup_keep <= 200) out.backup_keep = src.backup_keep;
   if (typeof src.weight_hint_seen === 'boolean') out.weight_hint_seen = src.weight_hint_seen;
+  out.countdown = normalizeCountdown(src.countdown);
   const ai = isPlainObject(src.ai) ? src.ai : {};
   try {
     if (ai.base_url) out.ai.base_url = validateBaseUrl(ai.base_url);
@@ -114,6 +134,21 @@ export function updateSettings(root, patch) {
   if (Object.prototype.hasOwnProperty.call(patch, 'weight_hint_seen')) {
     if (typeof patch.weight_hint_seen !== 'boolean') throw new AppError('SETTINGS_INVALID', '提示状态参数不对。');
     next.weight_hint_seen = patch.weight_hint_seen;
+  }
+  if (Object.prototype.hasOwnProperty.call(patch, 'countdown')) {
+    if (patch.countdown === null) {
+      next.countdown = null;
+    } else if (!isPlainObject(patch.countdown)) {
+      throw new AppError('SETTINGS_INVALID', '倒数日参数格式不对。');
+    } else {
+      const name = typeof patch.countdown.name === 'string' ? patch.countdown.name.trim() : '';
+      const date = typeof patch.countdown.date === 'string' ? patch.countdown.date.trim() : '';
+      if (!name) throw new AppError('SETTINGS_INVALID', '请填写倒数日名称。');
+      if (name.length > MAX_COUNTDOWN_NAME) throw new AppError('SETTINGS_INVALID', `倒数日名称最多 ${MAX_COUNTDOWN_NAME} 个字符。`);
+      if (/[\u0000-\u001f\u007f]/.test(name)) throw new AppError('SETTINGS_INVALID', '倒数日名称不能包含换行或控制字符。');
+      if (!isValidDateKey(date)) throw new AppError('SETTINGS_INVALID', '倒数日日期格式不对，请选择有效日期。');
+      next.countdown = { name, date };
+    }
   }
   if (Object.prototype.hasOwnProperty.call(patch, 'ai')) {
     if (!isPlainObject(patch.ai)) throw new AppError('SETTINGS_INVALID', 'AI 设置格式不对。');
@@ -274,6 +309,7 @@ export function settingsForClient(root) {
     last_subject_id: settings.last_subject_id,
     backup_keep: settings.backup_keep,
     weight_hint_seen: settings.weight_hint_seen,
+    countdown: settings.countdown,
     ai: {
       ...settings.ai,
       ...getApiKeyInfo(root),

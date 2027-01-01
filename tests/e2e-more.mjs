@@ -22,13 +22,13 @@ try {
   await browser.click('#detail-save');
   await browser.waitFor("document.querySelector('.toast')?.textContent.includes('修改已保存')", { label: 'save toast' });
   await browser.waitFor("document.querySelector('#detail-source')?.value.includes('已编辑')", { label: 'saved source' });
-  await browser.waitFor("document.querySelector('#detail-weight-value')?.textContent === '7.4'", { label: 'saved weight' });
+  await browser.waitFor("document.querySelector('#detail-weight')?.closest('.weight-slider-wrap')?.querySelector('.weight-slider-value')?.textContent === '7.4'", { label: 'saved weight' });
   await browser.click('#detail-undo');
   await browser.waitFor("document.querySelector('[data-ok]')", { label: 'undo confirm' });
   await shot('30-undo-confirm.png');
   await browser.click('[data-ok]');
   await waitOneModal();
-  await browser.waitFor("document.querySelector('#detail-weight-value')?.textContent === '6.2'", { label: 'undone weight' });
+  await browser.waitFor("document.querySelector('#detail-weight')?.closest('.weight-slider-wrap')?.querySelector('.weight-slider-value')?.textContent === '6.2'", { label: 'undone weight' });
   console.log('after undo latest reason:', await browser.evaluate("document.querySelector('.detail-fields .hint:last-of-type')?.textContent"));
   // Add a second image via the edit controls.
   await browser.setFile('#detail-add-images', path.resolve('tests/fixtures/demo-02.png'), 'image/png');

@@ -7,7 +7,7 @@ export const PROJECT_ROOT = process.env.APP_ROOT ? path.resolve(process.env.APP_
 
 export const APP_ID = 'shu2-wrongbook';
 export const APP_NAME = '错题系统';
-export const APP_VERSION = '0.1.0';
+export const APP_VERSION = '0.2.0';
 export const FORMAT_VERSION = 1;
 export const DEFAULT_PORT = 47821;
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
@@ -39,6 +39,7 @@ export const DEFAULT_SETTINGS = {
   last_subject_id: null,
   backup_keep: 30,
   weight_hint_seen: false,
+  countdown: null,
   ai: {
     base_url: 'https://api.deepseek.com',
     model: 'deepseek-flash',

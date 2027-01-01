@@ -118,8 +118,11 @@ export function buildSnapshot(root, subject, month, now = new Date()) {
   const cdb = withDb(dbPath, (db) => {
     const completions = db.prepare("SELECT completed_date, was_extra FROM completions WHERE completed_date LIKE ?").all(`${month}-%`);
     const feedbacks = db.prepare("SELECT state, old_weight_tenths, new_weight_tenths, feedback_date FROM feedbacks WHERE feedback_date LIKE ?").all(`${month}-%`);
+    // Monthly mastery history is always recomputed from feedback records, not
+    // from whether an earlier monthly report happened to be generated.
+    const monthlyFeedbacks = db.prepare('SELECT old_weight_tenths, new_weight_tenths, feedback_date FROM feedbacks WHERE feedback_date <= ? ORDER BY feedback_date').all(`${month}-31`);
     const questions = db.prepare('SELECT main_category, weight_tenths FROM questions').all();
-    return { completions, feedbacks, questions };
+    return { completions, feedbacks, monthlyFeedbacks, questions };
   });
   const days = daysOfMonth(month);
   const counts = new Map(days.map((d) => [d, 0]));
@@ -174,6 +177,35 @@ export function buildSnapshot(root, subject, month, now = new Date()) {
   const feedbackTrend = [...dailyFeedback.values()]
     .sort((a, b) => a.date.localeCompare(b.date))
     .map((d) => ({ date: d.date, count: d.count, avg_delta_weight: deltaAvgWeight(d.sum, d.count) }));
+  const monthlyBuckets = new Map();
+  for (const f of cdb.monthlyFeedbacks) {
+    const key = String(f.feedback_date || '').slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(key) || key > month) continue;
+    const delta = f.new_weight_tenths - f.old_weight_tenths;
+    const b = monthlyBuckets.get(key) || {
+      count: 0, deltaSum: 0, oldSum: 0, newSum: 0,
+      improved: 0, worsened: 0, unchanged: 0,
+    };
+    b.count += 1;
+    b.deltaSum += delta;
+    b.oldSum += f.old_weight_tenths;
+    b.newSum += f.new_weight_tenths;
+    if (delta < 0) b.improved += 1;
+    else if (delta > 0) b.worsened += 1;
+    else b.unchanged += 1;
+    monthlyBuckets.set(key, b);
+  }
+  const monthly = [...monthlyBuckets.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([key, b]) => ({
+    month: key,
+    feedback_count: b.count,
+    avg_old_weight: round((b.oldSum / b.count) / 10, 2),
+    avg_new_weight: round((b.newSum / b.count) / 10, 2),
+    avg_delta_weight: deltaAvgWeight(b.deltaSum, b.count),
+    relative_change_pct: b.oldSum > 0 ? round(((b.newSum - b.oldSum) / b.oldSum) * 100, 1) : null,
+    improved_count: b.improved,
+    worsened_count: b.worsened,
+    unchanged_count: b.unchanged,
+  }));
 
   const groups = new Map();
   for (const q of cdb.questions) {
@@ -222,6 +254,7 @@ export function buildSnapshot(root, subject, month, now = new Date()) {
       first_half: { count: halves.first.count, avg_delta_weight: deltaAvgWeight(halves.first.sum, halves.first.count) },
       second_half: { count: halves.second.count, avg_delta_weight: deltaAvgWeight(halves.second.sum, halves.second.count) },
       daily: feedbackTrend,
+      monthly,
     },
     knowledge,
     weakest: weakest ? { category: weakest.category, category_label: weakest.category_label, avg_weight: weakest.avg_weight } : null,

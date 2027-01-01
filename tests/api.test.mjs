@@ -251,6 +251,14 @@ test('API key handling, full package export/import and data isolation', async ()
     assert.equal(goodCfg.status, 200);
     assert.equal(goodCfg.data.settings.theme, 'light');
     assert.equal(goodCfg.data.settings.backup_keep, 35);
+    // Single optional countdown: name/date validation, persistence and removal.
+    const badCountdownDate = await t.json('PATCH', '/api/settings', { body: { countdown: { name: '考研初试', date: '2027-02-30' } } });
+    assert.equal(badCountdownDate.status, 400);
+    const badCountdownName = await t.json('PATCH', '/api/settings', { body: { countdown: { name: '   ', date: '2027-12-25' } } });
+    assert.equal(badCountdownName.status, 400);
+    const goodCountdown = await t.json('PATCH', '/api/settings', { body: { countdown: { name: '  考研初试  ', date: '2027-12-25' } } });
+    assert.equal(goodCountdown.status, 200);
+    assert.deepEqual(goodCountdown.data.settings.countdown, { name: '考研初试', date: '2027-12-25' });
     // Export a complete package; it must not contain secrets or the key.
     const exported = await t.json('POST', '/api/packages/export');
     assert.equal(exported.status, 200);
@@ -296,6 +304,10 @@ test('API key handling, full package export/import and data isolation', async ()
     assert.equal(after.data.subjects[0].questionCount, 1);
     assert.equal(after.data.settings.theme, 'light');
     assert.equal(after.data.settings.ai.configured, true);
+    assert.deepEqual(after.data.settings.countdown, { name: '考研初试', date: '2027-12-25' });
+    const clearedCountdown = await t.json('PATCH', '/api/settings', { body: { countdown: null } });
+    assert.equal(clearedCountdown.status, 200);
+    assert.equal(clearedCountdown.data.settings.countdown, null);
     assert.ok(fs.existsSync(path.join(t.root, committed.data.result.safetySnapshot, 'data-before.zip')));
     assert.ok(listBackups(t.root, sid).length === 0, 'old automatic backups are archived out of the active list after replacement');
     // Stale/replayed token is rejected.

@@ -215,18 +215,33 @@ export function icon(name, size = 18, className = '') {
 
 export function weightBar(tenths, { showValue = true, className = '' } = {}) {
   const p = weightPercent(tenths).toFixed(2);
-  return `<span class="weight-bar ${className}" title="权重 ${weightText(tenths)}：越靠右，越常被抽到（不是分数或难度）">` +
+  return `<span class="weight-bar ${className}" title="权重 ${weightText(tenths)}：题目掌握程度越差，权重越高，抽到概率越大。">` +
     `<span class="weight-track" aria-hidden="true"><span class="weight-marker" style="--p:${p}%"></span></span>` +
     `${showValue ? `<span class="weight-value">${weightText(tenths)}</span>` : ''}</span>`;
 }
 
-export function weightSliderHtml(id, tenths, { ariaLabel = '权重滑条' } = {}) {
+export function weightSliderHtml(id, tenths, { ariaLabel = '权重滑条', disabled = false } = {}) {
   const value = (Number(tenths) / 10).toFixed(1);
-  return `<input id="${esc(id)}" class="weight-range" type="range" min="0.5" max="10" step="0.1" value="${value}" aria-label="${esc(ariaLabel)}" data-weight-range>`;
+  const p = weightPercent(tenths).toFixed(2);
+  return `<div class="weight-slider-wrap" style="--p:${p}%">
+    <div class="weight-slider-values" aria-hidden="true"><span class="weight-slider-value" data-weight-slider-value>${weightText(tenths)}</span></div>
+    <input id="${esc(id)}" class="weight-range" type="range" min="0.5" max="10" step="0.1" value="${value}" aria-label="${esc(ariaLabel)}" data-weight-range${disabled ? ' disabled' : ''}>
+  </div>`;
+}
+
+export function setWeightSliderValue(input, tenths) {
+  if (!input) return;
+  const wrap = input.closest?.('.weight-slider-wrap');
+  if (!wrap) return;
+  const value = (Number(tenths) / 10).toFixed(1);
+  wrap.style.setProperty('--p', `${weightPercent(tenths).toFixed(2)}%`);
+  const valueEl = wrap.querySelector('[data-weight-slider-value]');
+  if (valueEl) valueEl.textContent = weightText(tenths);
+  if (input.value !== value) input.value = value;
 }
 
 export function weightHintHtml() {
-  return `<div class="weight-help"><div class="weight-endlabels"><span>较少抽到</span><span>更常被抽到</span></div><p class="hint">这是决定“多常被抽到”的相对旋钮，不是分数，也不是题目难度。</p></div>`;
+  return `<div class="weight-help"><div class="weight-endlabels"><span>熟练掌握</span><span>未掌握</span></div><p class="hint">题目掌握程度越差，权重越高，抽到概率越大。</p></div>`;
 }
 
 export function stateOptionsHtml({ name, selected = null, idPrefix = 'state', compact = false } = {}) {

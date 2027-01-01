@@ -17,7 +17,7 @@ try {
 
   // info modal
   await browser.click('[data-action="info"]');
-  await browser.waitFor("document.querySelector('.modal-title')?.textContent === '抽题信息'");
+  await browser.waitFor("document.querySelector('.modal-title')?.textContent === '题目信息'");
   await shot('11-info-modal.png');
   await browser.click('[data-close-info]');
   await waitNoModal();
@@ -112,7 +112,7 @@ try {
   await browser.waitFor("location.hash.includes('#/report/2026-12')", { label: 'report route', timeout: 25000 });
   await browser.waitFor("document.querySelector('.report-page h1')?.textContent.includes('2026年12月')", { label: 'report rendered', timeout: 25000 });
   await browser.waitFor("document.querySelectorAll('.dot').length > 20", { label: 'dots rendered' });
-  await browser.waitFor("document.querySelector('.trend-wrap svg') || document.querySelector('.trend-empty')", { label: 'trend rendered' });
+  await browser.waitFor("document.querySelector('#monthly-trend-chart .monthly-chart-scroll svg')", { label: 'monthly mastery chart rendered' });
   await shot('20-report-top.png');
   await browser.evaluate("document.querySelector('#main').scrollTop = 520; true");
   await shot('21-report-middle.png');

@@ -1,6 +1,6 @@
 import {
   api, apiBlob, downloadBlob, esc, icon, toast, openModal, openConfirm, openCostDialog,
-  withBusy, busyStart, busyEnd, weightBar, weightSliderHtml, weightHintHtml, weightText,
+  withBusy, busyStart, busyEnd, weightBar, weightSliderHtml, setWeightSliderValue, weightHintHtml, weightText,
   stateOptionsHtml, linkify, renderMarkdown, formatDateKey, formatMonthKey, formatDateTime,
   formatTime, formatBytes, debounce, openDropdown, closeDropdown, openLightbox,
 } from './core.js';
@@ -26,6 +26,45 @@ const state = {
 
 function currentSubject() {
   return state.subjects.find((s) => s.id === state.subjectId) || null;
+}
+
+function localDateKeyNow(date = new Date()) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+function countdownStatus(countdown, todayKey = localDateKeyNow()) {
+  if (!countdown?.date) return null;
+  const [y, m, d] = String(countdown.date).split('-').map(Number);
+  const [ty, tm, td] = todayKey.split('-').map(Number);
+  const targetMs = Date.UTC(y, m - 1, d);
+  const todayMs = Date.UTC(ty, tm - 1, td);
+  if (!Number.isFinite(targetMs) || !Number.isFinite(todayMs)) return null;
+  const days = Math.round((targetMs - todayMs) / 86400000);
+  if (days < 0) return { state: 'ended', days: 0 };
+  if (days === 0) return { state: 'today', days: 0 };
+  return { state: 'active', days };
+}
+
+function countdownStatusText(status) {
+  if (!status) return '';
+  if (status.state === 'ended') return '已结束';
+  if (status.state === 'today') return '今天';
+  return `还有 ${status.days} 天`;
+}
+
+function countdownCardHtml() {
+  const countdown = state.settings?.countdown;
+  const status = countdownStatus(countdown);
+  if (!countdown || !status) return '';
+  const main = status.state === 'active'
+    ? `<span class="countdown-prefix">还有</span><span class="countdown-days">${status.days}</span><span class="countdown-unit">天</span>`
+    : `<span class="countdown-days countdown-state">${countdownStatusText(status)}</span>`;
+  const summary = `距${countdown.name}：${countdownStatusText(status)} · ${formatDateKey(countdown.date)}`;
+  return `<button class="countdown-card" type="button" data-action="edit-countdown" title="${esc(`${summary}。点击修改`)}">
+    <span class="countdown-head">${icon('calendar', 15)}<span class="countdown-name">距${esc(countdown.name)}</span></span>
+    <span class="countdown-main">${main}</span>
+    <span class="countdown-date">${formatDateKey(countdown.date)}</span>
+  </button>`;
 }
 
 function applyTheme(theme) {
@@ -97,9 +136,10 @@ function renderSidebar() {
       <div class="subject-list">${subjects || '<div class="subject-empty-note">还没有科目</div>'}</div>
     </div>
     <div class="sidebar-spacer"></div>
+    ${countdownCardHtml()}
     <div class="sidebar-bottom">
       ${nav('settings', 'settings', '设置')}
-      <div class="version-line">v${esc(state.boot?.app?.version || '0.1.0')} · 数据只在本机</div>
+      <div class="version-line">v${esc(state.boot?.app?.version || '0.2.0')} · 数据只在本机</div>
     </div>`;
 }
 
@@ -142,6 +182,8 @@ sidebarEl.addEventListener('click', (event) => {
   if (subjectBtn) { switchSubject(subjectBtn.dataset.subjectId); return; }
   const hrefBtn = event.target.closest('[data-href]');
   if (hrefBtn) { navigate(hrefBtn.dataset.href); return; }
+  const countdownBtn = event.target.closest('[data-action="edit-countdown"]');
+  if (countdownBtn) { openCountdownModal(); return; }
   const actionBtn = event.target.closest('[data-action="new-subject"]');
   if (actionBtn) { openNewSubjectModal(); }
 });
@@ -402,7 +444,7 @@ function todayTopHtml(t) {
     <div class="today-top-right">
       ${subtle ? `<button class="report-link" type="button" data-action="show-offer">${icon('fileText', 15)}${esc(offer.title)}</button>` : ''}
       ${t.pendingFeedbackCount > 0 ? `<button class="pending-pill" type="button" data-action="pending" title="查看待补反馈"><span class="pending-dot"></span>待复盘 ${t.pendingFeedbackCount}</button>` : ''}
-      ${current ? `<button class="report-link" type="button" data-action="info">${icon('info', 15)}抽题信息</button>` : ''}
+      ${current ? `<button class="report-link" type="button" data-action="info">${icon('info', 15)}题目信息</button>` : ''}
     </div>
   </div>
   ${showOffer ? reportOfferHtml(offer) : ''}`;
@@ -582,10 +624,12 @@ function openInfoModal() {
     : '<div class="empty-history">还没有权重变化记录。</div>';
   const category = q.mainCategory?.join(' / ') || '—';
   const aux = q.auxTags?.length ? q.auxTags.map((t) => esc(t.join(' / '))).join('、') : '无';
-  const body = `<div class="form-field">
+  const body = `<div class="form-field info-weight-field">
       <div class="form-label">当前权重</div>
-      <div class="weight-readout-row">${weightBar(q.weightTenths, { className: 'info-weight' })}<span class="weight-value-big">${weightText(q.weightTenths)}</span></div>
-      ${weightHintHtml()}
+      <div class="info-weight-block">
+        ${weightSliderHtml('info-weight', q.weightTenths, { ariaLabel: '当前权重', disabled: true })}
+        ${weightHintHtml()}
+      </div>
     </div>
     <div class="form-field">
       <div class="form-label">最近一次权重变化</div>
@@ -606,7 +650,7 @@ function openInfoModal() {
       <p class="hint" style="margin-top:9px">抽中概率 = 这道题当时权重 ÷ 当时所有可抽题权重之和，使用 A-Res 按权重比例不放回随机抽取。这条历史不会因后续权重或可抽池变化而改写。</p>
     </div>`;
   openModal({
-    title: '抽题信息', size: 'md', body,
+    title: '题目信息', size: 'md', body,
     footer: '<button class="btn btn-ghost" type="button" data-close-info>关闭</button>',
     initialFocus: '[data-close-info]',
   }).footEl.querySelector('[data-close-info]')?.addEventListener('click', function () { this.closest('.modal-layer')?.querySelector('[data-modal-close]')?.click(); });
@@ -857,8 +901,7 @@ function uploadPageHtml(subject, draft, tree, sources) {
   const sourceOptions = sources.map((s) => `<option value="${esc(s)}"></option>`).join('');
   return `<section class="page upload-page">
     <header class="page-header">
-      <div class="page-header-main"><h1 class="page-title">上传错题</h1><p class="page-subtitle">给「${esc(subject.name)}」添加一道错题。图片只保存在本机；新题今天不抽，明天起进入可抽池。</p></div>
-      <div class="page-header-actions"><span class="pill"><span class="badge-dot" style="color:var(--green)"></span>今天不抽，明天入池</span></div>
+      <div class="page-header-main"><h1 class="page-title">上传错题</h1><p class="page-subtitle">给「${esc(subject.name)}」添加一道错题。图片只保存在本机。</p></div>
     </header>
     <div class="upload-shell card">
       <aside class="upload-media-panel">
@@ -892,7 +935,7 @@ function uploadPageHtml(subject, draft, tree, sources) {
           <div class="form-label"><span>初始权重</span><span class="optional">新题默认 5.0，可手动调</span></div>
           <div class="ai-row" id="upload-ai-row">${uploadAiRowHtml()}</div>
           <div id="upload-ai-result"></div>
-          <div class="weight-editor" style="margin-top:10px">${weightSliderHtml('upload-weight', draft.weightTenths)}<span class="weight-value-big" id="upload-weight-value">${weightText(draft.weightTenths)}</span></div>
+          <div class="weight-editor" style="margin-top:10px">${weightSliderHtml('upload-weight', draft.weightTenths)}</div>
           ${weightHintHtml()}
         </div>
         <p class="field-error" id="upload-error" role="alert"></p>
@@ -942,8 +985,7 @@ function bindUploadCategoryControls() {
 }
 
 function updateUploadWeightUi(valueTenths) {
-  const valueEl = document.getElementById('upload-weight-value');
-  if (valueEl) valueEl.textContent = weightText(valueTenths);
+  setWeightSliderValue(document.getElementById('upload-weight'), valueTenths);
 }
 
 function showUploadAiResult(html) {
@@ -1370,7 +1412,7 @@ async function openQuestionDetail(qid) {
             </div>
             <div class="form-field">
               <div class="form-label"><span>当前权重</span><span class="optional">0.5～10.0，步进 0.1</span></div>
-              <div class="weight-editor">${weightSliderHtml('detail-weight', weightTenths)}<span class="weight-value-big" id="detail-weight-value">${weightText(weightTenths)}</span></div>
+              <div class="weight-editor">${weightSliderHtml('detail-weight', weightTenths)}</div>
               ${weightHintHtml()}
               <p class="hint" style="margin-top:7px">最近一次变化：${esc(latestText)}</p>
             </div>
@@ -1518,12 +1560,11 @@ async function openQuestionDetail(qid) {
       const sourceInput = bodyEl.querySelector('#detail-source');
       const reasonInput = bodyEl.querySelector('#detail-reason');
       const weightRange = bodyEl.querySelector('#detail-weight');
-      const weightValue = bodyEl.querySelector('#detail-weight-value');
       sourceInput?.addEventListener('input', () => { source = sourceInput.value; markDirty(); });
       reasonInput?.addEventListener('input', () => { errorReason = reasonInput.value; markDirty(); });
       weightRange?.addEventListener('input', () => {
         weightTenths = Math.round(Number(weightRange.value) * 10);
-        if (weightValue) weightValue.textContent = weightText(weightTenths);
+        setWeightSliderValue(weightRange, weightTenths);
         markDirty();
       });
       bodyEl.querySelector('#detail-save')?.addEventListener('click', () => void saveFields());
@@ -1784,7 +1825,7 @@ async function renderMore(seq) {
         <div class="card-head"><div><h2 class="card-title">往期月报</h2><p class="card-sub">${subject ? `「${esc(subject.name)}」已经生成的月报` : '生成过的月报会按科目保存在本地'}</p></div></div>
         ${reportsHtml}
       </section>
-      <section class="card more-section">
+      <section class="card more-section more-data-card">
         <div class="card-head"><div><h2 class="card-title">完整数据包</h2><p class="card-sub">导出不包含 API 密钥、日志、运行环境</p></div></div>
         <div class="data-actions">
           <button class="btn btn-primary" type="button" id="export-package">${icon('download', 16)}导出完整数据包</button>
@@ -1792,9 +1833,9 @@ async function renderMore(seq) {
           <input type="file" id="import-file" accept=".zip,application/zip" hidden>
         </div>
         <div id="export-result" style="margin-top:11px">${m.lastExport ? exportResultHtml(m.lastExport) : ''}</div>
-        <p class="hint" style="margin-top:10px">导出包用于备份、换电脑或迁移。导入是整包替换、不做合并；会先校验并预览，再自动另存当前数据的安全快照。当前 API 密钥不会被导入包覆盖。</p>
+        <p class="hint">导出包用于备份、换电脑或迁移。导入是整包替换、不做合并；会先校验并预览，再自动另存当前数据的安全快照。当前 API 密钥不会被导入包覆盖。</p>
       </section>
-      <section class="card more-section">
+      <section class="card more-section more-data-card">
         <div class="card-head"><div><h2 class="card-title">图片回收站</h2><p class="card-sub">手动清空才会永久删除</p></div></div>
         ${recycleHtml}
       </section>
@@ -1803,8 +1844,22 @@ async function renderMore(seq) {
         ${backupsHtml}
       </section>
       <section class="card more-section span-2">
-        <div class="card-head"><div><h2 class="card-title">健康检查</h2><p class="card-sub">数据库、权重范围、图片文件、孤立记录、备份和知识点树逐项检查</p></div><button class="btn btn-ghost" type="button" id="run-health">${icon('shield', 16)}运行健康检查</button></div>
-        <div id="health-result">${m.health ? healthHtml(m.health) : '<p class="hint">点「运行健康检查」逐条检查。发现问题时会指出具体科目和对象，而不是只说失败。</p>'}</div>
+        <div class="card-head"><div><h2 class="card-title">健康检查</h2><p class="card-sub">检查错题系统是否存在异常</p></div><button class="btn btn-ghost" type="button" id="run-health">${icon('shield', 16)}运行健康检查</button></div>
+        <div class="health-intro">
+          <p class="health-intro-lead">它会检查：</p>
+          <ul class="health-intro-list">
+            <li><strong>基础目录</strong>：存放数据、科目、备份、导出包和日志的文件夹是否存在，能否正常读写；全局设置能否读取。</li>
+            <li><strong>每个科目</strong>：科目文件夹与元数据是否完整，知识点树文件能否正常解析。</li>
+            <li><strong>数据库</strong>：数据库文件能否打开、是否完整，数据库格式版本是否正常。</li>
+            <li><strong>权重是否合法</strong>：题目权重是否都在 0.5～10.0 之间；权重历史和反馈记录里的权重值是否异常。</li>
+            <li><strong>图片文件</strong>：题目记录的图片文件是否还在原位置，回收站里是否还能找到对应文件；图片目录里是否有多余且未被任何题目引用的文件；回收站的文件和索引是否对应。</li>
+            <li><strong>分类是否有效</strong>：题目的主分类是否还在当前知识点树中；辅助标签是否还能匹配到对应节点。</li>
+            <li><strong>月报数据</strong>：已保存的月报统计快照是否损坏。</li>
+            <li><strong>备份</strong>：现有自动备份能否用于恢复，数量是否超过保留设置</li>
+          </ul>
+          <p class="health-intro-foot">发现异常时会指出具体科目和对象</p>
+        </div>
+        <div id="health-result">${m.health ? healthHtml(m.health) : ''}</div>
       </section>
     </div>
   </section>`;
@@ -1873,6 +1928,9 @@ function settingsHtml() {
   }).join('');
   const spendText = Number(ai.spentCny || 0).toFixed(4);
   const limitText = Number(ai.limitCny ?? 0).toFixed(2);
+  const countdown = state.settings.countdown || null;
+  const countdownInfo = countdown ? countdownStatus(countdown) : null;
+  const countdownState = countdownStatusText(countdownInfo);
   const subjectCard = subject ? `<section class="card settings-card">
       <div class="card-head"><div><h2 class="card-title">当前科目</h2><p class="card-sub">「${esc(subject.name)}」的设置；只影响这个科目</p></div></div>
       <div class="setting-row"><div class="setting-row-info"><div class="setting-row-title">科目名称</div><div class="setting-row-sub">没有题目时也可以导入新的知识点树；改名不会移动文件夹，数据不受影响。</div></div>
@@ -1885,11 +1943,21 @@ function settingsHtml() {
         <div class="setting-row-action"><button class="btn btn-danger btn-sm" type="button" id="settings-delete-subject">${icon('trash', 14)}删除科目</button></div></div>
     </section>` : '<section class="card settings-card"><div class="card-head"><div><h2 class="card-title">当前科目</h2><p class="card-sub">还没有科目。请点左侧栏「科目」旁的 ＋ 新建科目并导入知识点树。</p></div></div></section>';
   return `<section class="page">
-    <header class="page-header"><div class="page-header-main"><h1 class="page-title">设置</h1><p class="page-subtitle">外观、模型与 API、费用提醒、备份和个人数据</p></div></header>
+    <header class="page-header"><div class="page-header-main"><h1 class="page-title">设置</h1><p class="page-subtitle">外观、倒数日、模型与 API、费用提醒、备份和个人数据</p></div></header>
     <div class="settings-layout">
       <section class="card settings-card">
         <div class="card-head"><div><h2 class="card-title">外观主题</h2><p class="card-sub">全局共用，切换后立即生效；不会改动任何数据</p></div></div>
         <div class="theme-choices">${themeChoices}</div>
+      </section>
+      <section class="card settings-card">
+        <div class="card-head"><div><h2 class="card-title">倒数日</h2><p class="card-sub">只能设置一个，显示在左侧栏底部；日期按电脑本地日期计算</p></div></div>
+        <div class="setting-row">
+          <div class="setting-row-info">
+            <div class="setting-row-title">${countdown ? esc(countdown.name) : '还没有设置倒数日'}</div>
+            <div class="setting-row-sub">${countdown ? `${formatDateKey(countdown.date)} · ${esc(countdownState)}。目标日当天显示“今天”，第二天显示“已结束”。` : '设置后会显示在左侧栏底部，打开任何页面都能看到；不设置时不会占用侧栏空间。'}</div>
+          </div>
+          <div class="setting-row-action"><button class="btn btn-ghost btn-sm" type="button" id="settings-edit-countdown">${icon('calendar', 14)}${countdown ? '修改倒数日' : '设置倒数日'}</button></div>
+        </div>
       </section>
       ${subjectCard}
       <section class="card settings-card">
@@ -2117,6 +2185,69 @@ async function exitProgramFlow() {
   } catch (err) { errToast(err); }
 }
 
+function openCountdownModal() {
+  const countdown = state.settings?.countdown || null;
+  const modal = openModal({
+    title: countdown ? '修改倒数日' : '设置倒数日',
+    size: 'sm',
+    body: `<div class="form-field">
+        <label class="form-label" for="countdown-name">名称</label>
+        <input class="form-input" id="countdown-name" type="text" maxlength="30" placeholder="例如：考研初试" value="${esc(countdown?.name || '')}" autocomplete="off">
+      </div>
+      <div class="form-field">
+        <label class="form-label" for="countdown-date">目标日期</label>
+        <input class="form-input" id="countdown-date" type="date" value="${esc(countdown?.date || '')}">
+      </div>
+      <p class="hint">日期按电脑本地日期计算；目标日当天显示“今天”，第二天显示“已结束”。当天不计入“还有 N 天”。</p>
+      <p class="field-error" id="countdown-error" role="alert"></p>`,
+    footer: `${countdown ? `<button class="btn btn-danger" type="button" id="countdown-clear">${icon('trash', 14)}清除倒数日</button>` : ''}<span class="spacer"></span><button class="btn btn-ghost" type="button" data-close-countdown>取消</button><button class="btn btn-primary" type="button" id="countdown-save">${icon('save', 15)}保存</button>`,
+    initialFocus: '#countdown-name',
+  });
+  const nameInput = modal.bodyEl.querySelector('#countdown-name');
+  const dateInput = modal.bodyEl.querySelector('#countdown-date');
+  const errorEl = modal.bodyEl.querySelector('#countdown-error');
+  const saveBtn = modal.footEl.querySelector('#countdown-save');
+  const clearBtn = modal.footEl.querySelector('#countdown-clear');
+  const showError = (message) => { if (errorEl) errorEl.textContent = message || ''; };
+  modal.footEl.querySelector('[data-close-countdown]')?.addEventListener('click', () => modal.close('cancel'));
+
+  saveBtn?.addEventListener('click', async () => {
+    const name = nameInput.value.trim();
+    const date = dateInput.value;
+    if (!name) { showError('请填写倒数日名称。'); nameInput.focus(); return; }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { showError('请选择有效的目标日期。'); dateInput.focus(); return; }
+    showError('');
+    saveBtn.disabled = true; saveBtn.textContent = '正在保存……';
+    try {
+      const res = await api('/api/settings', { method: 'PATCH', body: { countdown: { name, date } } });
+      state.settings = res.settings;
+      modal.close('saved');
+      await refreshBootstrap();
+      toast('倒数日已保存。', 'success');
+      if (state.view === 'settings') await renderSettings(state.activeSeq);
+    } catch (err) {
+      showError(messageOf(err));
+      saveBtn.disabled = false; saveBtn.innerHTML = `${icon('save', 15)}保存`;
+    }
+  });
+
+  clearBtn?.addEventListener('click', async () => {
+    showError('');
+    clearBtn.disabled = true; clearBtn.textContent = '正在清除……';
+    try {
+      const res = await api('/api/settings', { method: 'PATCH', body: { countdown: null } });
+      state.settings = res.settings;
+      modal.close('cleared');
+      await refreshBootstrap();
+      toast('倒数日已清除。', 'success');
+      if (state.view === 'settings') await renderSettings(state.activeSeq);
+    } catch (err) {
+      showError(messageOf(err));
+      clearBtn.disabled = false; clearBtn.innerHTML = `${icon('trash', 14)}清除倒数日`;
+    }
+  });
+}
+
 async function renderSettings(seq) {
   mainEl.innerHTML = settingsHtml();
   mainEl.scrollTop = 0;
@@ -2182,6 +2313,7 @@ async function renderSettings(seq) {
       await refreshBootstrap(); toast('每日题量已保存。', 'success'); await renderSettings(state.activeSeq);
     } catch (err) { errToast(err); }
   });
+  mainEl.querySelector('#settings-edit-countdown')?.addEventListener('click', () => openCountdownModal());
   mainEl.querySelector('#settings-import-tree')?.addEventListener('click', () => void openTreeImportModal(subject));
   mainEl.querySelector('#settings-export-tree')?.addEventListener('click', () => void exportTreeFlow());
   mainEl.querySelector('#settings-delete-subject')?.addEventListener('click', () => openDeleteSubjectModal(subject));
@@ -2197,71 +2329,73 @@ async function renderSettings(seq) {
 }
 
 /* ---------- report view ---------- */
-function roundedNumber(value, digits = 2) {
-  if (value === null || value === undefined) return null;
-  const n = Number(value);
-  if (!Number.isFinite(n)) return null;
-  const factor = 10 ** digits;
-  return Math.round((n + Number.EPSILON) * factor) / factor;
-}
 function hasNumberValue(value) {
   return value !== null && value !== undefined && Number.isFinite(Number(value));
+}
+function roundedNumber(value, digits = 2) {
+  if (!hasNumberValue(value)) return null;
+  const n = Number(value);
+  const factor = 10 ** digits;
+  // Half away from zero so a weight delta of +0.245 becomes a -0.25 mastery
+  // change, rather than showing -0.24 because JS rounds -0.5 toward +∞.
+  const rounded = Math.sign(n) * Math.round((Math.abs(n) + Number.EPSILON) * factor) / factor;
+  return Object.is(rounded, -0) ? 0 : rounded;
 }
 function signedText(value, digits = 2) {
   const n = roundedNumber(value, digits);
   if (n === null) return '—';
   return `${n > 0 ? '+' : ''}${n.toFixed(digits)}`;
 }
-function deltaInfo(value) {
-  const n = Number(value);
-  if (!hasNumberValue(value)) return { className: 'steady', phrase: '暂无数据', hasData: false };
-  if (Math.abs(n) < 0.005) return { className: 'steady', phrase: '基本不变', hasData: true };
-  if (n > 0) return { className: 'up', phrase: `权重上升 ${roundedNumber(Math.abs(n), 2).toFixed(2)}`, hasData: true };
-  return { className: 'down', phrase: `权重下降 ${roundedNumber(Math.abs(n), 2).toFixed(2)}`, hasData: true };
+function masteryChange(avgDeltaWeight) {
+  if (!hasNumberValue(avgDeltaWeight)) {
+    return { hasData: false, value: null, className: 'steady', tag: '基本持平', phrase: '暂无数据', signed: '—' };
+  }
+  // The stored metric is the raw weight delta. The chart intentionally plots
+  // the inverse: up means more familiar, down means more attention needed.
+  const value = roundedNumber(-Number(avgDeltaWeight), 2);
+  if (value > 0) return { hasData: true, value, className: 'better', tag: '更熟练', phrase: `掌握提升 ${value.toFixed(2)}`, signed: signedText(value, 2) };
+  if (value < 0) return { hasData: true, value, className: 'worse', tag: '更需要关注', phrase: `掌握退步 ${Math.abs(value).toFixed(2)}`, signed: signedText(value, 2) };
+  return { hasData: true, value: 0, className: 'steady', tag: '基本持平', phrase: '基本持平', signed: '0.00' };
 }
 
-function masteryHeroHtml(mastery) {
+function masterySummaryHtml(mastery) {
   const count = Number(mastery.feedback_count) || 0;
-  if (!count || !hasNumberValue(mastery.avg_delta_weight)) {
-    return `<div class="change-hero steady empty">
-      <div class="change-symbol">${icon('chart', 24)}</div>
-      <div class="change-body"><div class="change-kicker">平均权重变化</div><div class="change-title">本月还没有反馈数据</div><div class="change-detail">完成题目并提交四档反馈后，这里会显示反馈前后的权重变化。</div></div>
+  const info = masteryChange(mastery.avg_delta_weight);
+  if (!count || !info.hasData) return '';
+  let detail = '';
+  if (hasNumberValue(mastery.avg_old_weight) && hasNumberValue(mastery.avg_new_weight)) {
+    detail = `对应平均权重 ${Number(mastery.avg_old_weight).toFixed(2)} → ${Number(mastery.avg_new_weight).toFixed(2)}`;
+    const rawDelta = roundedNumber(mastery.avg_delta_weight, 2);
+    if (rawDelta === 0) {
+      detail += '（基本持平）';
+    } else {
+      const weightDirection = rawDelta > 0 ? '上升' : '下降';
+      const pct = hasNumberValue(mastery.relative_change_pct) ? `，约 ${signedText(mastery.relative_change_pct, 1)}%` : '';
+      detail += `（${weightDirection} ${Math.abs(rawDelta).toFixed(2)}${pct}）`;
+    }
+    detail += `· ${count} 条反馈`;
+  } else {
+    detail = `${count} 条反馈`;
+  }
+  let counts = '';
+  if ([mastery.improved_count, mastery.unchanged_count, mastery.worsened_count].every(hasNumberValue)) {
+    counts = `<div class="mastery-counts" aria-label="按反馈条数统计的掌握变化">
+      <span class="mastery-count better"><strong>${Number(mastery.improved_count)}</strong> 更熟了</span>
+      <span class="mastery-count-sep" aria-hidden="true">/</span>
+      <span class="mastery-count steady"><strong>${Number(mastery.unchanged_count)}</strong> 没变化</span>
+      <span class="mastery-count-sep" aria-hidden="true">/</span>
+      <span class="mastery-count worse"><strong>${Number(mastery.worsened_count)}</strong> 更需关注</span>
     </div>`;
   }
-  const info = deltaInfo(mastery.avg_delta_weight);
-  const parts = [];
-  if (hasNumberValue(mastery.avg_old_weight) && hasNumberValue(mastery.avg_new_weight)) {
-    parts.push(`反馈前平均 ${Number(mastery.avg_old_weight).toFixed(2)} → 反馈后平均 ${Number(mastery.avg_new_weight).toFixed(2)}`);
-  }
-  if (hasNumberValue(mastery.relative_change_pct)) {
-    const pct = Number(mastery.relative_change_pct);
-    parts.push(`相对反馈前约 ${pct > 0 ? '+' : ''}${pct.toFixed(1)}%`);
-  }
-  parts.push(`共 ${count} 条反馈`);
-  const verdict = info.className === 'up'
-    ? '说明本月反馈的题整体更需要关注（掌握有所退步），以后系统会更常抽到它们。'
-    : info.className === 'down'
-      ? '说明本月反馈的题整体更熟了（掌握有提升），以后系统会少抽到它们。'
-      : '有升有降，平均来看掌握程度基本稳定。';
-  const symbol = info.className === 'up' ? 'trendUp' : info.className === 'down' ? 'trendDown' : 'minus';
-  return `<div class="change-hero ${info.className}">
-    <div class="change-symbol">${icon(symbol, 26)}</div>
-    <div class="change-body">
-      <div class="change-kicker">平均权重变化</div>
-      <div class="change-title">${esc(info.phrase)}</div>
-      <div class="change-detail">${esc(parts.join(' · '))}</div>
-      <div class="change-verdict">${esc(verdict)}</div>
+  return `<div class="mastery-summary">
+    <div class="mastery-summary-main">
+      <div class="mastery-summary-kicker">本月掌握变化</div>
+      <div class="mastery-summary-score"><strong class="mastery-summary-value ${info.className}">${esc(info.signed)}</strong><span class="mastery-summary-tag ${info.className}">${esc(info.tag)}</span></div>
     </div>
-  </div>`;
-}
-
-function changeCountsHtml(mastery) {
-  if (![mastery.improved_count, mastery.unchanged_count, mastery.worsened_count].every(hasNumberValue)) return '';
-  if (!Number(mastery.feedback_count)) return '';
-  return `<div class="change-counts" aria-label="按反馈条数统计的权重变化方向">
-    <div class="change-count down"><strong>${Number(mastery.improved_count)}</strong><span>更熟了<small>权重下降</small></span></div>
-    <div class="change-count steady"><strong>${Number(mastery.unchanged_count)}</strong><span>没变化<small>权重不变</small></span></div>
-    <div class="change-count up"><strong>${Number(mastery.worsened_count)}</strong><span>更需关注<small>权重上升</small></span></div>
+    <div class="mastery-summary-side">
+      <div class="mastery-summary-detail">${esc(detail)}</div>
+      ${counts}
+    </div>
   </div>`;
 }
 
@@ -2272,70 +2406,163 @@ function renderGreenDots(snapshot) {
   const firstDow = new Date(Date.UTC(y, m - 1, 1)).getUTCDay(); // 0=Sun ... 6=Sat
   const offset = (firstDow + 6) % 7; // Monday-first
   const weeks = Math.ceil((offset + days.length) / 7);
-  let weekHtml = '';
-  for (let w = 0; w < weeks; w += 1) {
-    let cells = '';
-    for (let row = 0; row < 7; row += 1) {
-      const idx = w * 7 + row - offset;
-      if (idx < 0 || idx >= days.length) { cells += '<span class="dot-cell" aria-hidden="true"></span>'; continue; }
-      const day = days[idx];
-      const count = Number(day.count) || 0;
-      const level = count <= 0 ? 0 : count <= 4 ? count : count === 5 ? 5 : count >= 10 ? 10 : count;
-      const label = `${formatDateKey(day.date)}：完成 ${count} 道`;
-      cells += `<span class="dot g${level}" title="${esc(label)}" aria-label="${esc(label)}" role="img"></span>`;
-    }
-    weekHtml += `<div class="dots-week">${cells}</div>`;
+  let cells = '';
+  for (let slot = 0; slot < weeks * 7; slot += 1) {
+    const idx = slot - offset;
+    if (idx < 0 || idx >= days.length) { cells += '<span class="dot-cell" aria-hidden="true"></span>'; continue; }
+    const day = days[idx];
+    const count = Number(day.count) || 0;
+    const level = count <= 0 ? 0 : count <= 4 ? count : count === 5 ? 5 : count >= 10 ? 10 : count;
+    const label = `${formatDateKey(day.date)}：完成 ${count} 道`;
+    cells += `<span class="dot g${level}" title="${esc(label)}" aria-label="${esc(label)}" role="img"></span>`;
   }
-  const weekLabels = ['一', '', '三', '', '五', '', '日'].map((t) => `<span>${t}</span>`).join('');
-  return `<div class="dots-layout"><div class="dots-weekdays" aria-hidden="true">${weekLabels}</div><div class="dots-weeks">${weekHtml}</div></div>`;
+  const weekLabels = ['一', '二', '三', '四', '五', '六', '日'].map((t) => `<span>${t}</span>`).join('');
+  return `<div class="dots-calendar">
+    <div class="dots-weekdays" aria-hidden="true">${weekLabels}</div>
+    <div class="dots-grid">${cells}</div>
+  </div>`;
 }
 
-function renderTrendChart(mastery, month) {
-  const daily = mastery?.daily || [];
-  if (!daily.length) return '<div class="trend-empty">本月还没有反馈数据。<br>完成题目并在反馈里提交四档后，这里会画出每天的平均权重变化。</div>';
-  const W = 660, H = 240, left = 48, right = 22, top = 20, bottom = 32;
-  const dim = Number(month.slice(5, 7)) ? new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).getUTCDate() : 30;
-  const vals = daily.map((d) => Number(d.avg_delta_weight));
-  const minRaw = Math.min(0, ...vals);
-  const maxRaw = Math.max(0, ...vals);
-  const range = Math.max(0.2, maxRaw - minRaw);
-  const yMin = minRaw - range * 0.16;
-  const yMax = maxRaw + range * 0.16;
-  const xOfDay = (day) => left + ((day - 1) / Math.max(1, dim - 1)) * (W - left - right);
-  const yOf = (v) => top + ((yMax - v) / (yMax - yMin)) * (H - top - bottom);
-  const dayOf = (date) => Number(date.slice(8, 10));
-  const signClass = (v) => (v > 0 ? 'up' : v < 0 ? 'down' : 'steady');
-  const ticks = 5;
-  let grid = '';
-  for (let i = 0; i < ticks; i += 1) {
-    const v = yMin + ((yMax - yMin) * i) / (ticks - 1);
-    const y = yOf(v);
-    grid += `<line class="trend-grid-line" x1="${left}" y1="${y.toFixed(2)}" x2="${W - right}" y2="${y.toFixed(2)}"></line>`;
-    grid += `<text class="trend-axis-label" x="${left - 8}" y="${(y + 4).toFixed(2)}" text-anchor="end">${esc(signedText(v, 2))}</text>`;
+function monthKeysInclusive(first, last) {
+  const start = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(String(first || ''));
+  const end = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(String(last || ''));
+  if (!start || !end) return [];
+  let year = Number(start[1]);
+  let month = Number(start[2]);
+  const endYear = Number(end[1]);
+  const endMonth = Number(end[2]);
+  const months = [];
+  while ((year < endYear || (year === endYear && month <= endMonth)) && months.length < 1200) {
+    months.push(`${year}-${String(month).padStart(2, '0')}`);
+    month += 1;
+    if (month > 12) { month = 1; year += 1; }
   }
-  const zeroY = yOf(0);
-  grid += `<line class="trend-zero-line" x1="${left}" y1="${zeroY.toFixed(2)}" x2="${W - right}" y2="${zeroY.toFixed(2)}"></line>`;
-  grid += `<text class="trend-zero-label" x="${left + 4}" y="${(zeroY - 6).toFixed(2)}">0 · 基本不变</text>`;
-  const dayDiff = (a, b) => Math.round((Date.parse(`${b}T00:00:00Z`) - Date.parse(`${a}T00:00:00Z`)) / 86400000);
-  let segments = '';
-  for (let i = 1; i < daily.length; i += 1) {
-    const prev = daily[i - 1]; const cur = daily[i];
-    if (dayDiff(prev.date, cur.date) === 1) {
-      const segClass = signClass((Number(prev.avg_delta_weight) + Number(cur.avg_delta_weight)) / 2);
-      segments += `<line class="trend-line ${segClass}" x1="${xOfDay(dayOf(prev.date)).toFixed(2)}" y1="${yOf(Number(prev.avg_delta_weight)).toFixed(2)}" x2="${xOfDay(dayOf(cur.date)).toFixed(2)}" y2="${yOf(Number(cur.avg_delta_weight)).toFixed(2)}"></line>`;
+  return months;
+}
+
+function monthlyTrendSeries(mastery, reportMonth) {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(String(reportMonth || ''))) return [];
+  const byMonth = new Map();
+  for (const item of Array.isArray(mastery?.monthly) ? mastery.monthly : []) {
+    const key = String(item?.month || '');
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(key) || key > reportMonth) continue;
+    const info = masteryChange(item.avg_delta_weight);
+    if (!info.hasData) continue;
+    byMonth.set(key, { feedback_count: Number(item.feedback_count) || 0, info });
+  }
+  // Reports saved before monthly history existed only have this month's
+  // aggregate. Show that single point rather than an empty chart.
+  if (!byMonth.size) {
+    const info = masteryChange(mastery?.avg_delta_weight);
+    if (info.hasData && Number(mastery?.feedback_count) > 0) {
+      byMonth.set(reportMonth, { feedback_count: Number(mastery.feedback_count) || 0, info });
     }
   }
-  const points = daily.map((d) => {
-    const value = Number(d.avg_delta_weight);
-    const x = xOfDay(dayOf(d.date)); const y = yOf(value);
-    const phrase = Math.abs(value) < 0.005 ? '基本不变' : value > 0 ? `上升 ${roundedNumber(value, 2).toFixed(2)}（更需要关注）` : `下降 ${roundedNumber(Math.abs(value), 2).toFixed(2)}（掌握提升）`;
-    const label = `${formatDateKey(d.date)}：平均权重${phrase} · ${d.count} 条反馈`;
-    return `<circle class="trend-point ${signClass(value)}" cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r="4"><title>${esc(label)}</title></circle>`;
-  }).join('');
-  const xLabels = [1, Math.ceil(dim / 2), dim];
-  const xText = [...new Set(xLabels)].map((d) => `<text class="trend-axis-label" x="${xOfDay(d).toFixed(2)}" y="${H - 8}" text-anchor="middle">${d}日</text>`).join('');
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="本月掌握变化趋势图：权重上升表示更需要关注，权重下降表示掌握提升">
-    ${grid}${segments}${points}${xText}</svg>`;
+  if (!byMonth.size) return [];
+  const firstMonth = [...byMonth.keys()].sort()[0];
+  return monthKeysInclusive(firstMonth, reportMonth).map((month) => ({
+    month,
+    ...(byMonth.get(month) || { feedback_count: 0, info: null }),
+  }));
+}
+
+function renderMonthlyTrendChart(mastery, reportMonth, availableWidth) {
+  const months = monthlyTrendSeries(mastery, reportMonth);
+  if (!months.length) return '<div class="trend-empty">还没有可展示的月度反馈数据。</div>';
+  const H = 282, Y_AXIS_W = 52, plotLeft = 26, plotRight = 26, top = 30, bottom = 50;
+  const minSpacing = 74;
+  const available = hasNumberValue(availableWidth) && Number(availableWidth) > 0 ? Math.floor(Number(availableWidth)) : 720;
+  const plotViewport = Math.max(0, available - Y_AXIS_W);
+  const needed = plotLeft + plotRight + Math.max(0, months.length - 1) * minSpacing;
+  const W = Math.max(180, plotViewport, needed);
+  const plotW = W - plotLeft - plotRight;
+  const plotH = H - top - bottom;
+  const xOf = (index) => (months.length === 1 ? plotLeft + plotW / 2 : plotLeft + (index * plotW) / (months.length - 1));
+  const values = months.filter((m) => m.info).map((m) => m.info.value);
+  let lo = Math.min(0, ...values);
+  let hi = Math.max(0, ...values);
+  if (hi - lo < 0.2) {
+    const extra = (0.2 - (hi - lo)) / 2;
+    lo -= extra;
+    hi += extra;
+  }
+  const roughStep = (hi - lo) / 4;
+  const magnitude = 10 ** Math.floor(Math.log10(roughStep));
+  const normalized = roughStep / magnitude;
+  const niceNormalized = normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10;
+  const step = niceNormalized * magnitude;
+  const yMin = Math.floor((lo + 1e-9) / step) * step;
+  const yMax = Math.ceil((hi - 1e-9) / step) * step;
+  const tickCount = Math.round((yMax - yMin) / step);
+  const yOf = (value) => top + ((yMax - value) / (yMax - yMin)) * plotH;
+  const classOf = (value) => (value > 0 ? 'better' : value < 0 ? 'worse' : 'steady');
+  const line = (x1, y1, x2, y2, cls) => `<line class="${cls}" x1="${x1.toFixed(2)}" y1="${y1.toFixed(2)}" x2="${x2.toFixed(2)}" y2="${y2.toFixed(2)}"></line>`;
+  const dataLine = (x1, y1, x2, y2, cls) => line(x1, y1, x2, y2, `monthly-line ${cls}`);
+
+  let grid = '';
+  let yAxis = '';
+  for (let i = 0; i <= tickCount; i += 1) {
+    const tick = roundedNumber(yMin + i * step, 4);
+    const y = yOf(tick);
+    const isZero = Math.abs(tick) < 1e-9;
+    if (!isZero) grid += line(plotLeft, y, W - plotRight, y, 'monthly-grid-line');
+    yAxis += `<text class="monthly-axis-label${isZero ? ' is-zero' : ''}" x="${Y_AXIS_W - 9}" y="${(y + 4).toFixed(2)}" text-anchor="end">${esc(isZero ? '0' : signedText(tick, 2))}</text>`;
+  }
+  grid += `<line class="monthly-zero-line" x1="${plotLeft}" y1="${yOf(0).toFixed(2)}" x2="${W - plotRight}" y2="${yOf(0).toFixed(2)}"></line>`;
+
+  let segments = '';
+  for (let i = 1; i < months.length; i += 1) {
+    const prev = months[i - 1];
+    const cur = months[i];
+    if (!prev.info || !cur.info) continue; // a month without feedback breaks the line
+    const x1 = xOf(i - 1), y1 = yOf(prev.info.value);
+    const x2 = xOf(i), y2 = yOf(cur.info.value);
+    const v1 = prev.info.value, v2 = cur.info.value;
+    if ((v1 > 0 && v2 < 0) || (v1 < 0 && v2 > 0)) {
+      const t = Math.abs(v1) / (Math.abs(v1) + Math.abs(v2));
+      const zeroX = x1 + (x2 - x1) * t;
+      const zeroY = yOf(0);
+      segments += dataLine(x1, y1, zeroX, zeroY, classOf(v1));
+      segments += dataLine(zeroX, zeroY, x2, y2, classOf(v2));
+    } else {
+      segments += dataLine(x1, y1, x2, y2, classOf(v1 !== 0 ? v1 : v2));
+    }
+  }
+
+  let pointHtml = '';
+  months.forEach((m, index) => {
+    if (!m.info) return;
+    const x = xOf(index), y = yOf(m.info.value);
+    const isCurrent = m.month === reportMonth;
+    const label = `${formatMonthKey(m.month)} · 掌握变化 ${m.info.signed}（${m.info.tag}）· ${m.feedback_count} 条反馈`;
+    let labelY = y + (m.info.value >= 0 ? -12 : 18);
+    if (labelY < 17) labelY = y + 20;
+    else if (labelY > H - bottom - 5) labelY = y - 13;
+    pointHtml += `<g class="monthly-point-group" role="img" aria-label="${esc(label)}">
+      <title>${esc(label)}</title>
+      <circle class="monthly-point-hit" cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r="${isCurrent ? 16 : 13}"></circle>
+      <circle class="monthly-point ${m.info.className}${isCurrent ? ' current' : ''}" cx="${x.toFixed(2)}" cy="${y.toFixed(2)}" r="${isCurrent ? 5.8 : 4.2}"></circle>
+      ${isCurrent ? `<text class="monthly-current-label ${m.info.className}" x="${x.toFixed(2)}" y="${labelY.toFixed(2)}" text-anchor="middle">${esc(m.info.signed)}</text>` : ''}
+    </g>`;
+  });
+
+  let xLabels = '';
+  months.forEach((m, index) => {
+    const x = xOf(index);
+    const current = m.month === reportMonth;
+    xLabels += `<text class="monthly-month-label${current ? ' is-current' : ''}" x="${x.toFixed(2)}" y="${H - 14}" text-anchor="middle">${esc(m.month.replace('-', '.'))}</text>`;
+  });
+
+  const withData = months.filter((m) => m.info).length;
+  const aria = `各月掌握变化折线图：${formatMonthKey(months[0].month)}至${formatMonthKey(reportMonth)}，共 ${months.length} 个月，其中 ${withData} 个月有反馈。向上表示更熟练，向下表示更需要关注。`;
+  return `<div class="monthly-chart-shell">
+    <svg class="monthly-y-axis" width="${Y_AXIS_W}" height="${H}" viewBox="0 0 ${Y_AXIS_W} ${H}" aria-hidden="true" focusable="false">${yAxis}</svg>
+    <div class="monthly-chart-scroll" tabindex="0" role="group" aria-label="可左右滚动查看全部月份">
+      <svg width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(aria)}">
+        ${grid}${segments}${pointHtml}${xLabels}
+      </svg>
+    </div>
+  </div>`;
 }
 
 function reportRetryButtonHtml(report) {
@@ -2363,7 +2590,7 @@ function reportHtml(report, subject) {
   const half = (label, h) => {
     const count = Number(h?.count) || 0;
     if (!count) return `<div class="half-card steady"><div class="half-label">${label}</div><div class="half-value steady">暂无数据</div><div class="half-note">这段时间没有反馈</div></div>`;
-    const d = deltaInfo(h.avg_delta_weight);
+    const d = masteryChange(h.avg_delta_weight);
     return `<div class="half-card ${d.className}"><div class="half-label">${label}</div><div class="half-value ${d.className}">${esc(d.phrase)}</div><div class="half-note">${count} 条反馈</div></div>`;
   };
   const knowledge = snap.knowledge || [];
@@ -2387,7 +2614,7 @@ function reportHtml(report, subject) {
     aiBlock = '<p class="ai-status">AI 总结目前不可用。</p>';
   }
   const metric = (value, label, note) => `<div class="metric"><div class="metric-value">${value ?? 0}</div><div class="metric-label">${label}</div><div class="metric-note">${note}</div></div>`;
-  const masteryEmpty = `<div class="report-empty">${icon('chart', 20)}<span>本月还没有反馈数据。完成题目后点「做完了」并提交四档反馈，这里会显示反馈前后的权重变化。</span></div>`;
+  const masteryEmpty = `<div class="report-empty">${icon('chart', 20)}<span>本月还没有反馈数据。完成题目后点「做完了」并提交四档反馈，这里会显示本月掌握变化和各月趋势。</span></div>`;
   return `<section class="page report-page">
     <header class="page-header">
       <div class="page-header-main">
@@ -2400,7 +2627,7 @@ function reportHtml(report, subject) {
     <div class="report-stack">
       <section class="report-card report-summary">
         <div class="report-section-head">
-          <div><h2 class="report-h2">打卡与完成度</h2><p class="report-sub">这个月做了多少题、哪几天在坚持。完成度只表示做了多少，不表示掌握程度。</p></div>
+          <div><h2 class="report-h2">打卡与完成度</h2><p class="report-sub">这个月做了多少题、哪几天在坚持。</p></div>
           <span class="pill">坚持记录</span>
         </div>
         <div class="summary-layout">
@@ -2414,12 +2641,15 @@ function reportHtml(report, subject) {
             <p class="report-note">每日目标：${esc(Number(snap.daily_target) || 5)} 道；加练是超过目标的次数。</p>
           </div>
           <div class="summary-dots">
-            <div class="summary-dots-head"><div><h3 class="report-h3">完成度绿点</h3><p class="report-sub">每个格子是一天，悬停可看日期和当天完成数。</p></div></div>
+            <div class="summary-dots-head"><div><h3 class="report-h3">完成度日历</h3></div></div>
             <div class="summary-dots-body">
               ${renderGreenDots(snap)}
               <div class="dots-caption">
-                <div class="dots-legend"><span class="dots-legend-label">完成题数</span><span class="dot g0"></span>0<span class="dot g2"></span>2<span class="dot g5"></span>5 标准绿<span class="dot g8"></span>8<span class="dot g10"></span>10+</div>
-                <p class="report-note">越绿代表当天完成得越多：5 道是标准绿，6～10 道继续加深，超过 10 道保持最深。绿点不看对错，也不看权重。</p>
+                <div class="dots-legend"><span class="dots-legend-label">完成题数</span></div>
+                <div class="dots-colorbar" role="img" aria-label="颜色由浅到深，对应每天完成 0 题到 10 题以上">
+                  ${[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((level) => `<span class="dot g${level}"></span>`).join('')}
+                </div>
+                <div class="dots-scale"><span>0 题</span><span>5 题</span><span>10+ 题</span></div>
               </div>
             </div>
           </div>
@@ -2428,37 +2658,34 @@ function reportHtml(report, subject) {
 
       <section class="report-card report-mastery">
         <div class="report-section-head">
-          <div><h2 class="report-h2">掌握变化</h2><p class="report-sub">把反馈前后的权重放在一起看：权重越低越熟，权重越高越需要多练。</p></div>
-          <span class="pill pill-green">权重 ↓ = 更熟</span>
+          <div><h2 class="report-h2">掌握变化</h2><p class="report-sub">把每月反馈前后的权重变化，换算成掌握变化。</p></div>
         </div>
-        <div class="mastery-layout">
-          <div class="mastery-left">
-            ${masteryHeroHtml(mastery)}
-            ${totalFeedback ? `
-              ${changeCountsHtml(mastery)}
-              <p class="change-explain">权重不是考试分数，只表示以后<strong>多常被抽到</strong>。反馈前→反馈后若平均权重下降，说明更熟、以后少抽；若上升，说明更需要关注、以后多抽。这里统计的是反馈带来的权重变化，不是题目难度。</p>
-              <div class="report-subblock">
-                <h3 class="report-h3">本月四档反馈分布</h3>
-                <p class="report-sub">${totalFeedback} 条反馈：很顺、基本会、需要提示、完全不会各占多少。</p>
-                <div class="state-bars">${stateRows}</div>
+        ${totalFeedback ? `
+          ${masterySummaryHtml(mastery)}
+          <div class="monthly-trend-block">
+            <div class="monthly-trend-head">
+              <div class="monthly-trend-head-main">
+                <h3 class="report-h3">各月掌握变化</h3>
+                <p class="report-sub">向上表示更熟练，向下表示更需要关注；零线表示与反馈前持平。</p>
               </div>
-              <div class="report-subblock">
-                <h3 class="report-h3">前半月 / 后半月</h3>
-                <p class="report-sub">同一个月里，前半月（1–15 日）和后半月（16 日–月末）的方向有没有变化。</p>
-                <div class="half-grid">${half('前半月（1–15 日）', mastery.first_half)}${half('后半月（16 日–月末）', mastery.second_half)}</div>
-              </div>` : masteryEmpty}
+              <div class="monthly-direction-labels"><span class="monthly-direction better">↑ 更熟练（掌握提升）</span><span class="monthly-direction worse">↓ 更需要关注（掌握退步）</span></div>
+            </div>
+            <div id="monthly-trend-chart" class="monthly-trend-chart"></div>
+            <p class="report-note monthly-trend-note">数值按每月反馈前后的权重变化换算。</p>
           </div>
-          <div class="mastery-right">
-            <div class="report-subblock" style="margin-top:0">
-              <h3 class="report-h3">每天的平均权重变化</h3>
-              <p class="report-sub">按反馈提交日期汇总；同一天多条取平均，没有反馈的日期留空、不连成 0。</p>
-              <div class="trend-direction-labels"><span class="trend-direction up">↑ 权重上升：更需要关注</span><span class="trend-direction down">↓ 权重下降：掌握提升</span></div>
-              <div class="trend-wrap">${renderTrendChart(mastery, report.month)}</div>
-              <div class="trend-legend"><span><i class="legend-line up"></i>权重上升</span><span><i class="legend-line down"></i>权重下降</span><span><i class="legend-line steady"></i>基本不变</span></div>
-              <p class="report-note">纵轴是当天多条反馈的平均权重变化；悬停圆点可看当天数值和反馈次数。这里的正向是“更需要关注”，不是“进步更多”。</p>
+          <div class="mastery-detail-grid">
+            <div class="report-subblock">
+              <h3 class="report-h3">本月四档反馈分布</h3>
+              <p class="report-sub">${totalFeedback} 条反馈中，每一档各有多少。</p>
+              <div class="state-bars">${stateRows}</div>
+            </div>
+            <div class="report-subblock">
+              <h3 class="report-h3">前半月 / 后半月</h3>
+              <p class="report-sub">按反馈日期分成前半月和后半月。</p>
+              <div class="half-grid">${half('前半月（1–15 日）', mastery.first_half)}${half('后半月（16 日–月末）', mastery.second_half)}</div>
             </div>
           </div>
-        </div>
+        ` : masteryEmpty}
       </section>
 
       <section class="report-card report-knowledge">
@@ -2481,10 +2708,40 @@ function reportHtml(report, subject) {
   </section>`;
 }
 
+let reportResizeAbort = null;
+
+function paintMonthlyTrendChart(report) {
+  const host = mainEl.querySelector('#monthly-trend-chart');
+  if (!host) return;
+  host.innerHTML = renderMonthlyTrendChart(report.snapshot?.mastery, report.month, host.clientWidth);
+  const scroller = host.querySelector('.monthly-chart-scroll');
+  if (!scroller) return;
+  const showLatest = () => { scroller.scrollLeft = scroller.scrollWidth; };
+  showLatest();
+  requestAnimationFrame(showLatest);
+}
+
 function paintReport(report, subject, seq) {
+  reportResizeAbort?.abort();
+  reportResizeAbort = null;
   mainEl.innerHTML = reportHtml(report, subject);
   mainEl.scrollTop = 0;
   mainEl.querySelector('#report-retry-ai')?.addEventListener('click', () => void retryReportAiFlow(report.month));
+  paintMonthlyTrendChart(report);
+  const chartHost = mainEl.querySelector('#monthly-trend-chart');
+  if (chartHost) {
+    const controller = new AbortController();
+    reportResizeAbort = controller;
+    let resizeFrame = 0;
+    window.addEventListener('resize', () => {
+      if (!chartHost.isConnected) return;
+      cancelAnimationFrame(resizeFrame);
+      resizeFrame = requestAnimationFrame(() => {
+        if (chartHost.isConnected) paintMonthlyTrendChart(report);
+      });
+    }, { signal: controller.signal });
+    window.addEventListener('hashchange', () => controller.abort(), { signal: controller.signal, once: true });
+  }
 }
 
 async function retryReportAiFlow(month) {

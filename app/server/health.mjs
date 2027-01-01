@@ -129,7 +129,10 @@ function checkSubject(root, meta, paths) {
         if (!fs.existsSync(path.join(recycleDir, name))) add('warn', 'recycle_index_missing_file', `回收站索引里的图片文件不存在：${name}`);
       }
       for (const name of recFiles) {
-        if (!recSet.has(name)) add('warn', 'recycle_file_unindexed', `回收站里有一张没有索引的图片：${name}`);
+        // Restoring an older database can make a file in _recycled active again
+        // through the images table without creating a recycle_images index row.
+        // It is referenced, so it is not an orphan.
+        if (!recSet.has(name) && !referenced.has(name)) add('warn', 'recycle_file_unindexed', `回收站里有一张没有索引的图片：${name}`);
       }
     } catch (err) {
       add('warn', 'image_audit_failed', `检查图片目录时出错：${err.message}`);

@@ -30,6 +30,7 @@ function cleanSettingsForExport(settings) {
     last_subject_id: settings.last_subject_id,
     backup_keep: settings.backup_keep,
     weight_hint_seen: settings.weight_hint_seen,
+    countdown: settings.countdown ? structuredClone(settings.countdown) : null,
     ai: {
       base_url: settings.ai.base_url,
       model: settings.ai.model,

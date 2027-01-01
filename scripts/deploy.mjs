@@ -45,7 +45,7 @@ function copyTree(rel) {
 }
 
 for (const rel of ['app', 'runtime', 'docs']) copyTree(rel);
-for (const rel of ['start.cmd', 'README.md']) copyFile(rel);
+for (const rel of ['start.cmd', 'README.md', 'CHANGELOG.md']) copyFile(rel);
 for (const dir of ['data', 'backups', 'exports', 'logs']) fs.mkdirSync(path.join(targetRoot, dir), { recursive: true });
 
 // Defensive checks: the new runtime folder must start blank and contain no secret.

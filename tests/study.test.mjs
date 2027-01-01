@@ -12,7 +12,7 @@ import {
 import { getTodayState, markDone, drawExtra, getReviewData, submitFeedback } from '../app/server/study.mjs';
 import { runHealthCheck } from '../app/server/health.mjs';
 import { listBackups, restoreBackup, makeBackup } from '../app/server/backups.mjs';
-import { getReportOffer, generateReport, listReports, dismissReportPrompt } from '../app/server/reports.mjs';
+import { getReportOffer, generateReport, listReports, dismissReportPrompt, getReport } from '../app/server/reports.mjs';
 import { subjectDbPath, withDb, tx, readSubjectMeta, writeSubjectMeta } from '../app/server/db.mjs';
 import { buildSnapshot } from '../app/server/reports.mjs';
 import { computeNewTenths } from '../app/server/weights.mjs';
@@ -248,6 +248,9 @@ test('database backup restore brings back deleted records; safety backup is crea
     assert.equal(res.restored, backupFile);
     assert.equal(listQuestions(root, subject.id, { now: at }).total, 1);
     assert.ok(listBackups(root, subject.id).some((b) => b.kind === 'pre_restore'));
+    const healthAfterRestore = runHealthCheck(root, { now: at });
+    assert.equal(healthAfterRestore.ok, true);
+    assert.equal(healthAfterRestore.summary.warnings, 0, 'a restored question image living in _recycled is still referenced and is not an orphan');
     assert.throws(() => restoreBackup(root, subject.id, '../evil.db'), (e) => e.code === 'BACKUP_INVALID_NAME');
   } finally { cleanup(root); }
 });
@@ -268,10 +271,20 @@ test('monthly report: snapshot definitions, catch-up prompt, one-time AI cache b
       insC.run('c2', qs[1].id, '2026-12-01', '2026-12-01T05:00:00.000Z', 0, 5);
       insC.run('c3', qs[0].id, '2026-12-02', '2026-12-02T04:00:00.000Z', 1, 5);
       insC.run('c4', qs[1].id, '2026-12-05', '2026-12-05T04:00:00.000Z', 0, 5);
+      // Older feedbacks and one future feedback test the all-month history
+      // without changing the December completion or mastery totals.
+      insC.run('h1', qs[0].id, '2026-09-10', '2026-09-10T04:00:00.000Z', 0, 5);
+      insC.run('h2', qs[1].id, '2026-11-05', '2026-11-05T04:00:00.000Z', 0, 5);
+      insC.run('h3', qs[1].id, '2026-11-20', '2026-11-20T04:00:00.000Z', 0, 5);
+      insC.run('h4', qs[2].id, '2027-01-05', '2027-01-05T04:00:00.000Z', 0, 5);
       const insF = db.prepare(`INSERT INTO feedbacks(id,completion_id,question_id,state,note,base_multiplier_hundredths,ai_factor_hundredths,ai_reason,old_weight_tenths,new_weight_tenths,feedback_date,submitted_at,weight_event_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`);
       insF.run('f1', 'c1', qs[0].id, 'easy', '', 85, 100, null, 70, 60, '2026-12-01', '2026-12-01T05:00:00.000Z', null);
       insF.run('f2', 'c2', qs[1].id, 'lost', '', 125, 100, null, 50, 63, '2026-12-01', '2026-12-01T06:00:00.000Z', null);
       insF.run('f3', 'c3', qs[0].id, 'ok', '', 95, 100, null, 60, 57, '2026-12-16', '2026-12-16T06:00:00.000Z', null);
+      insF.run('hf1', 'h1', qs[0].id, 'easy', '', 85, 100, null, 60, 50, '2026-09-10', '2026-09-10T05:00:00.000Z', null);
+      insF.run('hf2', 'h2', qs[1].id, 'ok', '', 95, 100, null, 50, 45, '2026-11-05', '2026-11-05T05:00:00.000Z', null);
+      insF.run('hf3', 'h3', qs[1].id, 'lost', '', 125, 100, null, 50, 60, '2026-11-20', '2026-11-20T05:00:00.000Z', null);
+      insF.run('hf4', 'h4', qs[2].id, 'lost', '', 125, 100, null, 70, 90, '2027-01-05', '2027-01-05T05:00:00.000Z', null);
     }));
     let meta = getSubject(root, subject.id);
     meta.created_at = '2026-12-01T00:00:00.000Z';
@@ -300,6 +313,26 @@ test('monthly report: snapshot definitions, catch-up prompt, one-time AI cache b
     assert.equal(snap.mastery.first_half.avg_delta_weight, 0.15);
     assert.equal(snap.mastery.second_half.count, 1);
     assert.equal(snap.mastery.second_half.avg_delta_weight, -0.3);
+    assert.deepEqual(snap.mastery.monthly.map((m) => m.month), ['2026-09', '2026-11', '2026-12'], 'monthly history is sorted, keeps gaps out, and stops at the report month');
+    const sep = snap.mastery.monthly[0];
+    assert.equal(sep.feedback_count, 1);
+    assert.equal(sep.avg_delta_weight, -1, 'weight fell from 6.0 to 5.0');
+    assert.equal(sep.avg_old_weight, 6);
+    assert.equal(sep.avg_new_weight, 5);
+    assert.equal(sep.relative_change_pct, -16.7);
+    assert.equal(sep.improved_count, 1);
+    const nov = snap.mastery.monthly[1];
+    assert.equal(nov.feedback_count, 2);
+    assert.equal(nov.avg_delta_weight, 0.25, '(-0.5 + 1.0) / 2 = 0.25');
+    assert.equal(nov.avg_old_weight, 5);
+    assert.equal(nov.avg_new_weight, 5.25);
+    assert.equal(nov.relative_change_pct, 5);
+    assert.equal(nov.improved_count, 1);
+    assert.equal(nov.worsened_count, 1);
+    assert.equal(nov.unchanged_count, 0);
+    assert.equal(snap.mastery.monthly.at(-1).month, '2026-12');
+    assert.equal(snap.mastery.monthly.at(-1).feedback_count, 3);
+    assert.ok(snap.mastery.monthly.every((m) => m.month <= '2026-12'), 'future feedback never enters an older month snapshot');
     assert.equal(snap.knowledge.length, 3);
     assert.equal(snap.weakest.category_label, '线性代数 / 矩阵 / 矩阵的逆');
 
@@ -313,12 +346,24 @@ test('monthly report: snapshot definitions, catch-up prompt, one-time AI cache b
     const report = await generateReport(root, subject.id, '2026-12', { skipAi: true, now: lastDayNow });
     assert.equal(report.aiStatus, 'skipped');
     assert.equal(report.snapshot.completion.total, 4);
+    assert.deepEqual(report.snapshot.mastery.monthly.map((m) => m.month), ['2026-09', '2026-11', '2026-12'], 'the saved report snapshot carries the monthly history');
     assert.equal(report.aiSummary, null);
     assert.equal(getReportOffer(root, getSubject(root, subject.id), '2026-12-31'), null);
     assert.equal(listReports(root, subject.id).length, 1);
     // Second generate returns cached record (same generation timestamp) and does not re-call anything.
     const cached = await generateReport(root, subject.id, '2026-12', { skipAi: true, now: day(2026, 12, 31, 15) });
     assert.equal(cached.generatedAt, report.generatedAt);
+    // A later feedback must not change any older saved report (including its
+    // month-by-month history). The chart is a generation-time snapshot.
+    withDb(subjectDbPath(root, subject.id), (db) => tx(db, () => {
+      db.prepare('INSERT INTO completions(id,question_id,completed_date,completed_at,was_extra,target_at_completion) VALUES (?,?,?,?,?,?)')
+        .run('h5', qs[2].id, '2027-02-10', '2027-02-10T04:00:00.000Z', 0, 5);
+      db.prepare(`INSERT INTO feedbacks(id,completion_id,question_id,state,note,base_multiplier_hundredths,ai_factor_hundredths,ai_reason,old_weight_tenths,new_weight_tenths,feedback_date,submitted_at,weight_event_id) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+        .run('hf5', 'h5', qs[2].id, 'lost', '', 125, 100, null, 90, 110, '2027-02-10', '2027-02-10T05:00:00.000Z', null);
+    }));
+    const frozen = getReport(root, subject.id, '2026-12');
+    assert.deepEqual(frozen.snapshot.mastery.monthly.map((m) => m.month), ['2026-09', '2026-11', '2026-12'], 'later feedback does not extend an old report trend');
+    assert.equal(frozen.generatedAt, report.generatedAt);
     // Reports only allowed at the right times / previous month catch-up.
     await assert.rejects(() => generateReport(root, subject.id, '2026-11', { skipAi: true, now: day(2026, 12, 31) }), (e) => e.code === 'REPORT_NOT_AVAILABLE');
     assert.throws(() => dismissReportPrompt(root, subject.id, 'bad-month'), (e) => e.code === 'REPORT_MONTH_INVALID');
