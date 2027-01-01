@@ -8,7 +8,7 @@
 
 ## 一、怎么启动
 
-1. **从 GitHub 下载**：打开 [GitHub Releases](https://github.com/hajimi2650/Error_Book/releases)，下载最新的 `错题系统-v0.2.0-Windows-x64.zip`，完整解压到固定位置（例如 `D:\错题系统`）。不要在压缩包里直接运行；运行包里没有任何示例科目或数据，第一次打开从空白开始。
+1. **从 GitHub 下载**：打开 [GitHub Releases](https://github.com/hajimi2650/Error_Book/releases)，下载最新的 `ErrorBook-v0.2.0-Windows-x64.zip`，完整解压到固定位置（例如 `D:\错题系统`）。不要在压缩包里直接运行；运行包里没有任何示例科目或数据，第一次打开从空白开始。
 2. 双击解压后的 `start.cmd`（或桌面上指向它的「错题系统」快捷方式）。
 3. 程序会在后台启动本机服务，并自动用默认浏览器打开页面。**不需要安装 Java、Node.js 或数据库**，运行环境已放在 `runtime/` 里。
 4. 如果程序已经在运行，再次双击只会重新打开页面，不会启动第二份。
