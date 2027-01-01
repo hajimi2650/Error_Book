@@ -80,6 +80,17 @@ function checkSubject(root, meta, paths) {
               add('error', 'image_missing', `题目「${(img.source || img.question_id).slice(0, 40)}」缺少图片文件 ${img.file_name}（回收站里也没有）。`);
             }
           }
+          const hasNoteImages = Boolean(db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'note_images'").get());
+          if (hasNoteImages) {
+            const noteImageRows = db.prepare('SELECT ni.file_name, ni.question_id, q.source FROM note_images ni LEFT JOIN questions q ON q.id = ni.question_id').all();
+            for (const img of noteImageRows) {
+              const live = path.join(imagesDir, img.file_name);
+              const rec = path.join(recycleDir, img.file_name);
+              if (!fs.existsSync(live) && !fs.existsSync(rec)) {
+                add('error', 'note_image_missing', `题目「${(img.source || img.question_id).slice(0, 40)}」的笔记缺少图片文件 ${img.file_name}（回收站里也没有）。`);
+              }
+            }
+          }
           if (parsedTree) {
             const nodeKeys = new Set(parsedTree.nodes.map((n) => JSON.stringify(n.path)));
             const qCats = db.prepare('SELECT main_category, COUNT(*) AS c FROM questions GROUP BY main_category').all();
@@ -117,7 +128,12 @@ function checkSubject(root, meta, paths) {
   // Image directory audit: files not referenced by the live images table are orphans.
   if (dbOk && fs.existsSync(imagesDir)) {
     try {
-      const referenced = new Set(withDb(dbPath, (db) => db.prepare('SELECT file_name FROM images').all().map((r) => r.file_name)));
+      const referenced = new Set(withDb(dbPath, (db) => {
+        const names = db.prepare('SELECT file_name FROM images').all().map((r) => r.file_name);
+        const hasNoteImages = db.prepare("SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'note_images'").get();
+        if (hasNoteImages) names.push(...db.prepare('SELECT file_name FROM note_images').all().map((r) => r.file_name));
+        return names;
+      }));
       const liveFiles = walkFiles(imagesDir).filter((n) => n !== '_recycled' && n !== '.gitkeep');
       for (const name of liveFiles) {
         if (!referenced.has(name)) add('warn', 'orphan_image', `图片目录里有未被任何题目引用的文件：${name}`);

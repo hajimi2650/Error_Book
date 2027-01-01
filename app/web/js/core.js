@@ -178,6 +178,9 @@ const ICON_PATHS = {
   image: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15-5-5L5 20"/>',
   trash: '<path d="M4 7h16"/><path d="M9 7V4h6v3"/><path d="M6 7l1 13h10l1-13"/><path d="M10 11v5M14 11v5"/>',
   edit: '<path d="M4 20h4l10.5-10.5a2.1 2.1 0 0 0-3-3L5 17z"/><path d="M13.5 6.5l4 4"/>',
+  notebook: '<path d="M6.5 3.5H18a1.5 1.5 0 0 1 1.5 1.5v14a1.5 1.5 0 0 1-1.5 1.5H6.5A2.5 2.5 0 0 1 4 18V6a2.5 2.5 0 0 1 2.5-2.5z"/><path d="M4 17.5A2.5 2.5 0 0 1 6.5 15H19.5"/><path d="M9 8h6M9 11.5h5"/>',
+  listView: '<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="4" cy="6" r="1.1" fill="currentColor" stroke="none"/><circle cx="4" cy="12" r="1.1" fill="currentColor" stroke="none"/><circle cx="4" cy="18" r="1.1" fill="currentColor" stroke="none"/>',
+  gridView: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>',
   sparkles: '<path d="m12 3 1.7 4.8L18.5 9.5l-4.8 1.7L12 16l-1.7-4.8L5.5 9.5l4.8-1.7z"/><path d="m19 15 .7 1.8 1.8.7-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7z"/>',
   check: '<path d="m5 12 4.5 4.5L19 7"/>',
   checkCircle: '<circle cx="12" cy="12" r="9"/><path d="m8 12 2.7 2.7L16.5 9"/>',
@@ -339,6 +342,7 @@ export function openModal({
     if (modalStack[modalStack.length - 1]?.layer !== layer) return;
     if (e.key === 'Escape') {
       e.preventDefault();
+      e.stopImmediatePropagation();
       if (dismissible) close('escape');
       return;
     }
@@ -500,7 +504,7 @@ export function openDropdown(anchor, options, onSelect) {
 }
 
 /* Image lightbox */
-export function openLightbox(images, startIndex = 0) {
+export function openLightbox(images, startIndex = 0, { label = '题目图片预览' } = {}) {
   if (!images || !images.length) return;
   let index = Math.max(0, Math.min(images.length - 1, startIndex));
   let mode = 'fit';
@@ -518,7 +522,7 @@ export function openLightbox(images, startIndex = 0) {
     </div>
     <div class="lightbox-stage" data-lightbox-stage>
       <button class="lightbox-nav prev" type="button" data-lightbox-prev aria-label="上一张">${icon('chevronLeft', 28)}</button>
-      <img class="lightbox-img" alt="题目图片预览" draggable="false">
+      <img class="lightbox-img" alt="${esc(label)}" draggable="false">
       <button class="lightbox-nav next" type="button" data-lightbox-next aria-label="下一张">${icon('chevronRight', 28)}</button>
     </div>`;
   document.body.appendChild(layer);
@@ -535,7 +539,7 @@ export function openLightbox(images, startIndex = 0) {
   function render() {
     const item = images[index];
     img.src = item.url;
-    img.alt = `题目图片 ${index + 1}`;
+    img.alt = `${label} ${index + 1}`;
     count.textContent = `${index + 1} / ${images.length}`;
     originalLink.href = item.url;
     modeBtn.textContent = mode === 'fit' ? '原尺寸' : '适应屏幕';
@@ -549,9 +553,21 @@ export function openLightbox(images, startIndex = 0) {
     body.classList.remove('lightbox-open');
   }
   function onKeydown(e) {
-    if (e.key === 'Escape') { close(); }
-    else if (e.key === 'ArrowLeft' && images.length > 1) { index = (index - 1 + images.length) % images.length; render(); }
-    else if (e.key === 'ArrowRight' && images.length > 1) { index = (index + 1) % images.length; render(); }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      close();
+    } else if (e.key === 'ArrowLeft' && images.length > 1) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      index = (index - 1 + images.length) % images.length;
+      render();
+    } else if (e.key === 'ArrowRight' && images.length > 1) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      index = (index + 1) % images.length;
+      render();
+    }
   }
   layer.querySelector('[data-lightbox-backdrop]').addEventListener('click', close);
   layer.querySelector('[data-lightbox-close]').addEventListener('click', close);
