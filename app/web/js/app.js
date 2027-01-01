@@ -175,7 +175,7 @@ function renderSidebar() {
     ${countdownCardHtml()}
     <div class="sidebar-bottom">
       ${nav('settings', 'settings', '设置')}
-      <div class="version-line">v${esc(state.boot?.app?.version || '0.3.1')} · 数据只在本机</div>
+      <div class="version-line">v${esc(state.boot?.app?.version || '0.3.2')} · 数据只在本机</div>
     </div>`;
 }
 
@@ -2553,14 +2553,19 @@ async function renderSettings(seq) {
   // theme (no full reload, so other unsaved inputs are not lost)
   mainEl.querySelectorAll('[data-theme-choice]').forEach((b) => b.addEventListener('click', async () => {
     const theme = b.dataset.themeChoice;
-    if (theme === state.settings.theme) return;
-    b.disabled = true;
+    if (theme === state.settings.theme || b.disabled) return;
+    const themeButtons = [...mainEl.querySelectorAll('[data-theme-choice]')];
+    themeButtons.forEach((btn) => { btn.disabled = true; });
     try {
       const res = await api('/api/settings', { method: 'PATCH', body: { theme } });
       state.settings = res.settings;
       applyTheme(theme);
-      mainEl.querySelectorAll('[data-theme-choice]').forEach((x) => x.classList.toggle('active', x.dataset.themeChoice === theme));
-    } catch (err) { errToast(err); b.disabled = false; }
+      themeButtons.forEach((btn) => btn.classList.toggle('active', btn.dataset.themeChoice === theme));
+    } catch (err) {
+      errToast(err);
+    } finally {
+      themeButtons.forEach((btn) => { btn.disabled = false; });
+    }
   }));
   // API key box
   mainEl.querySelector('#api-key-eye')?.addEventListener('click', () => {
