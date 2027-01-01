@@ -129,11 +129,11 @@ function weightEventPublic(e) {
   };
 }
 
-export function hydrateQuestion(db, subjectId, row, { today = localDateKey(), pendingSet = null } = {}) {
+export function hydrateQuestion(db, subjectId, row, { today = localDateKey(), pendingSet = null, isolationDays } = {}) {
   const images = db.prepare('SELECT * FROM images WHERE question_id = ? ORDER BY sort_order, id').all(row.id);
   const last = db.prepare('SELECT MAX(completed_date) AS last_completed_date FROM completions WHERE question_id = ?').get(row.id);
   const latest = db.prepare('SELECT * FROM weight_events WHERE question_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1').get(row.id);
-  const availability = availabilityFor(row, last?.last_completed_date || null, today);
+  const availability = availabilityFor(row, last?.last_completed_date || null, today, isolationDays);
   const inProgress = pendingSet ? pendingSet.has(row.id) : Boolean(
     db.prepare("SELECT 1 AS ok FROM daily_draws WHERE question_id = ? AND draw_date = ? AND status = 'pending'").get(row.id, today),
   );
@@ -159,13 +159,13 @@ export function hydrateQuestion(db, subjectId, row, { today = localDateKey(), pe
 }
 
 export function getQuestionDetail(root, subjectId, qid, { now = new Date() } = {}) {
-  getSubject(root, subjectId);
+  const subject = getSubject(root, subjectId);
   const today = localDateKey(now);
   const dbPath = subjectDbPath(root, subjectId);
   return withDb(dbPath, (db) => {
     const row = db.prepare('SELECT * FROM questions WHERE id = ?').get(qid);
     if (!row) throw new AppError('QUESTION_NOT_FOUND', '找不到这道错题。', 404);
-    const base = hydrateQuestion(db, subjectId, row, { today });
+    const base = hydrateQuestion(db, subjectId, row, { today, isolationDays: subject.isolation_days });
     const events = db.prepare('SELECT * FROM weight_events WHERE question_id = ? ORDER BY created_at DESC, rowid DESC').all(qid);
     const draws = db.prepare('SELECT * FROM daily_draws WHERE question_id = ? ORDER BY drawn_at DESC, rowid DESC LIMIT 100').all(qid).map((d) => ({
       id: d.id,
@@ -190,7 +190,7 @@ export function getQuestionDetail(root, subjectId, qid, { now = new Date() } = {
 }
 
 export function listQuestions(root, subjectId, { q = '', mainCategory = '', sort = 'recent_done', now = new Date() } = {}) {
-  getSubject(root, subjectId);
+  const subject = getSubject(root, subjectId);
   const today = localDateKey(now);
   const dbPath = subjectDbPath(root, subjectId);
   ensureSubjectNoteSchema(dbPath);
@@ -235,7 +235,7 @@ export function listQuestions(root, subjectId, { q = '', mainCategory = '', sort
     const pendingSet = new Set(db.prepare("SELECT question_id FROM daily_draws WHERE draw_date = ? AND status = 'pending'").all(today).map((r) => r.question_id));
     const noteTexts = new Map(db.prepare('SELECT question_id, content_text FROM notes').all().map((n) => [n.question_id, n.content_text || '']));
     const items = rows.map((row) => {
-      const item = hydrateQuestion(db, subjectId, row, { today, pendingSet });
+      const item = hydrateQuestion(db, subjectId, row, { today, pendingSet, isolationDays: subject.isolation_days });
       item.hasNote = noteTexts.has(row.id);
       item.noteSnippet = keyword && noteTexts.has(row.id) ? noteSnippet(noteTexts.get(row.id), keyword) : null;
       return item;

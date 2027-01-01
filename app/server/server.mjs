@@ -283,7 +283,10 @@ export function createApp({
         done = counts.done;
         questionCount = counts.questions;
       } catch { done = 0; questionCount = 0; }
-      return { id: s.id, name: s.name, dailyTarget: s.daily_target, questionCount, todayDone: done, createdAt: s.created_at };
+      return {
+        id: s.id, name: s.name, dailyTarget: s.daily_target, isolationDays: s.isolation_days,
+        questionCount, todayDone: done, createdAt: s.created_at,
+      };
     });
     const ids = new Set(subjects.map((s) => s.id));
     const lastSubjectId = settings.last_subject_id && ids.has(settings.last_subject_id) ? settings.last_subject_id : (subjects[0]?.id || null);

@@ -1,32 +1,41 @@
 import crypto from 'node:crypto';
 import { addDaysKey, daysBetweenKeys } from './util.mjs';
+import { DEFAULT_ISOLATION_DAYS, normalizeIsolationDays } from './config.mjs';
 
-export const ISOLATION_DAYS = 4; // completed Monday -> earliest Friday (date difference >= 4)
+/**
+ * An isolation setting of N days means the question can be drawn again from
+ * day N+1 after its latest completion. N=3 reproduces the original rule
+ * (completed Monday -> earliest Friday, date difference >= 4).
+ */
+export function isolationThresholdDays(isolationDays = DEFAULT_ISOLATION_DAYS) {
+  return normalizeIsolationDays(isolationDays) + 1;
+}
 
 /** Freshly uploaded questions enter the pool the next calendar day. */
 export function uploadedAndAvailable(question, today) {
   return Boolean(question.upload_date) && question.upload_date < today;
 }
 
-export function isEligible(question, lastCompletedDate, today) {
+export function isEligible(question, lastCompletedDate, today, isolationDays = DEFAULT_ISOLATION_DAYS) {
   if (!uploadedAndAvailable(question, today)) return false;
   if (!lastCompletedDate) return true;
   const diff = daysBetweenKeys(lastCompletedDate, today);
-  return diff !== null && diff >= ISOLATION_DAYS;
+  return diff !== null && diff >= isolationThresholdDays(isolationDays);
 }
 
-export function availabilityFor(question, lastCompletedDate, today) {
+export function availabilityFor(question, lastCompletedDate, today, isolationDays = DEFAULT_ISOLATION_DAYS) {
   if (!uploadedAndAvailable(question, today)) {
     return { key: 'new_today', label: '明天才可抽', availableDate: addDaysKey(today, 1), daysLeft: 1 };
   }
+  const threshold = isolationThresholdDays(isolationDays);
   if (lastCompletedDate) {
     const diff = daysBetweenKeys(lastCompletedDate, today);
-    if (diff !== null && diff < ISOLATION_DAYS) {
+    if (diff !== null && diff < threshold) {
       return {
         key: 'isolated',
         label: '隔离中',
-        availableDate: addDaysKey(lastCompletedDate, ISOLATION_DAYS),
-        daysLeft: ISOLATION_DAYS - diff,
+        availableDate: addDaysKey(lastCompletedDate, threshold),
+        daysLeft: threshold - diff,
       };
     }
   }
@@ -68,6 +77,6 @@ export function chooseWeighted(eligible, randomU = defaultRandomU) {
   };
 }
 
-export function pickEligible(rows, today) {
-  return rows.filter((q) => isEligible(q, q.last_completed_date || null, today));
+export function pickEligible(rows, today, isolationDays = DEFAULT_ISOLATION_DAYS) {
+  return rows.filter((q) => isEligible(q, q.last_completed_date || null, today, isolationDays));
 }
