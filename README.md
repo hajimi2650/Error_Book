@@ -2,13 +2,13 @@
 
 一个只在本机运行的多科目错题管理工具：自己做题、自己写错因、自己写每道题的笔记，系统负责错题分类、权重抽题、隔离复习、反馈调权和月度总结。数据全部保存在本文件夹里，不依赖外部平台，也不需要账号或云服务器。
 
-> 当前版本：v0.3.0。默认入口 `http://127.0.0.1:47821`。
+> 当前版本：v0.3.1。默认入口 `http://127.0.0.1:47821`。
 >
 > GitHub 仓库保存源代码、文档和测试；[GitHub Releases](https://github.com/hajimi2650/Error_Book/releases) 另提供含 `runtime/node.exe` 的完整运行包。个人数据（`data/`、`backups/`、`exports/`、`logs/`）、API 密钥和运行环境都已从 Git 仓库排除，不会随源码上传。若从仓库源码运行，需要准备 Node.js 24.22.3 并放到项目根目录的 `runtime/node.exe`；从 Release 下载完整运行包则不需要另外安装。
 
 ## 一、怎么启动
 
-1. **从 GitHub 下载**：打开 [GitHub Releases](https://github.com/hajimi2650/Error_Book/releases)，下载最新的 `ErrorBook-v0.3.0-Windows-x64.zip`，完整解压到固定位置（例如 `D:\错题系统`）。不要在压缩包里直接运行；运行包里没有任何示例科目或数据，第一次打开从空白开始。
+1. **从 GitHub 下载**：打开 [GitHub Releases](https://github.com/hajimi2650/Error_Book/releases)，下载最新的 `ErrorBook-v0.3.1-Windows-x64.zip`，完整解压到固定位置（例如 `D:\错题系统`）。不要在压缩包里直接运行；运行包里没有任何示例科目或数据，第一次打开从空白开始。
 2. 双击解压后的 `start.cmd`（或桌面上指向它的「错题系统」快捷方式）。
 3. 程序会在后台启动本机服务，并自动用默认浏览器打开页面。**不需要安装 Java、Node.js 或数据库**，运行环境已放在 `runtime/` 里。
 4. 如果程序已经在运行，再次双击只会重新打开页面，不会启动第二份。
@@ -148,4 +148,4 @@
 - 数据：每个科目一个 SQLite 数据库，图片按原文件保存在科目自己的 `images/` 里。
 - 启动：`start.cmd` → `runtime/node.exe app/launcher.mjs`；若服务未运行则后台启动 `app/server/main.mjs` 并打开浏览器，否则直接打开已有页面。
 - 模型：DeepSeek 官方 OpenAI 兼容聊天接口，默认关闭思考模式（`thinking: disabled`）和 JSON 输出用于权重建议/反馈系数。费用是按 token 单价估算，不是服务商账单。
-- 版本：v0.3.0；数据格式版本 1。
+- 版本：v0.3.1；数据格式版本 1。

@@ -175,7 +175,7 @@ function renderSidebar() {
     ${countdownCardHtml()}
     <div class="sidebar-bottom">
       ${nav('settings', 'settings', '设置')}
-      <div class="version-line">v${esc(state.boot?.app?.version || '0.3.0')} · 数据只在本机</div>
+      <div class="version-line">v${esc(state.boot?.app?.version || '0.3.1')} · 数据只在本机</div>
     </div>`;
 }
 
@@ -532,7 +532,7 @@ function todayEmptyHtml(t) {
   return `<div class="today-center-wrap"><div class="today-center-card">
     <div class="today-center-icon muted-icon">${icon('book', 30)}</div>
     <h2 class="today-center-title">今天暂时没有可以抽的题了</h2>
-    <p class="today-center-text">可抽的题要么是今天刚上传的（明天才入池），要么还在隔离期。隔离只看是否点过「做完了」，与对错无关；不足目标时不会破坏隔离去凑数。明天再来看看，或者继续上传错题。</p>
+    <p class="today-center-text">你已经做完所有题目了，明天再来看看吧</p>
     <div class="today-center-actions">
       <a class="btn btn-primary" href="#/upload">${icon('plus', 16)}上传错题</a>
       <a class="btn btn-ghost" href="#/bank">${icon('book', 16)}去错题库</a>
