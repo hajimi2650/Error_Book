@@ -94,8 +94,21 @@ try {
   assert.match(row.sub, /设为 0 则次日可再抽/);
   assert.match(row.sub, /可设 0～30 天，保存后立即生效/);
   assert.equal(row.addon, '天');
-  assert.equal(row.button, '保存隔离期');
+  assert.equal(row.button, '保存');
   assert.equal(row.value, '3');
+  const saveButtons = await browser.evaluate(`(() => ['settings-save-name', 'settings-save-target', 'settings-save-isolation'].map((id) => {
+    const el = document.getElementById(id);
+    if (!el) return { id, missing: true };
+    const r = el.getBoundingClientRect();
+    return { id, text: el.textContent.trim(), aria: el.getAttribute('aria-label'), width: Math.round(r.width * 10) / 10, right: Math.round(r.right * 10) / 10 };
+  }))()`);
+  console.log('  save buttons:', JSON.stringify(saveButtons));
+  for (const b of saveButtons) {
+    assert.equal(b.text, '保存', `${b.id} should show only 保存`);
+    assert.ok(b.aria && b.aria.startsWith('保存'), `${b.id} keeps a descriptive accessible label`);
+  }
+  assert.ok(saveButtons.every((b) => Math.abs(b.width - saveButtons[0].width) <= 0.5), 'all row save buttons have equal width');
+  assert.ok(saveButtons.every((b) => Math.abs(b.right - saveButtons[0].right) <= 1), 'all row save buttons line up at the right edge');
   assert.equal(await browser.evaluate("document.querySelector('#settings-save-target')?.closest('.setting-row')?.querySelector('.setting-row-sub')?.textContent.includes('隔离规则不变')"), false);
   assert.equal(await browser.evaluate("document.querySelector('#settings-save-target')?.closest('.setting-row')?.nextElementSibling?.querySelector('.setting-row-title')?.textContent.trim()"), '隔离期', 'isolation row sits directly below daily target');
 
